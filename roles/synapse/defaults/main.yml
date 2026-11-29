@@ -75,6 +75,10 @@ redis_enabled: true   # Set to false to disable Redis installation  # noqa: var-
 # synapse_config_ids_snaplen: 512                # 2048 covers a 1500-byte MTU frame
 # synapse_config_ids_address_vars: { HOME_NET: "[10.0.0.0/8]", EXTERNAL_NET: "!$HOME_NET" }
 # synapse_config_ids_port_vars: {}
+# synapse_config_ids_bypass:                    # flow bypass (off by default)
+#   enabled: true
+#   depth_bytes: 1048576     # stop sending a TCP flow after 1 MiB
+#   threshold_packets: 100   # ...or after this many packets of an established flow
 # synapse_config_ml_fingerprint_classifier_enabled: true  # -ml package
 # synapse_config_ml_traffic_classifier_enabled: true      # -ml package
 # Further platform models (each synced from the platform once enabled; the
