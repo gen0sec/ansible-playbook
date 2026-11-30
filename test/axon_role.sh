@@ -121,6 +121,8 @@ refused dup "a duplicate file name" "{\"axon_files\":[\"$OUT/src/a/00_common.lua
 refused txt "a file that is not .lua" "{\"axon_files\":[\"$OUT/src/a/notes.txt\"]}"
 refused root "axon_dir /" "{\"axon_files\":$files,\"axon_dir\":\"/\"}"
 refused etcslash "axon_dir /etc/synapse/" "{\"axon_files\":$files,\"axon_dir\":\"/etc/synapse/\"}"
+refused dotdot "axon_dir /etc/synapse/.." "{\"axon_files\":$files,\"axon_dir\":\"/etc/synapse/..\"}"
+refused dot "axon_dir /etc/./synapse" "{\"axon_files\":$files,\"axon_dir\":\"/etc/./synapse\"}"
 
 if python3 - "$ROOT/playbook.yml" <<'PY'
 import sys, yaml
