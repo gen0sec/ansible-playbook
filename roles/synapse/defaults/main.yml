@@ -87,6 +87,13 @@ redis_enabled: true   # Set to false to disable Redis installation  # noqa: var-
 # synapse_config_ml_jepa_embedder_enabled: true          # -ml package
 # synapse_config_ml_penalty_enabled: true                # -ml package
 
+# Rule segmentation (written to tags: and exclude_tags:). The agent loads a
+# rule the platform tagged with a segment tag only when one of its tags matches
+# a selector here and none matches an exclude; untagged rules always load. A
+# selector is 1 to 64 of a-z, 0-9, _ and -, with an optional trailing *.
+# synapse_config_tags: ["wan-edge"]
+# synapse_config_exclude_tags: []
+
 # Axon Lua snippets (written to snippet:, as given; needs a build with the
 # axon feature). The axon role installs the Lua files (axon_files) before this
 # role runs, since its config check loads them; see roles/axon/README.md.

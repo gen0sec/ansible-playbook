@@ -72,6 +72,8 @@ VARIANTS=(
   'agent_ids_off|{"synapse_config_mode":"agent","synapse_config_ids_enabled":false}|^  enabled: false$|^firewall:'
   'agent_snippet|{"synapse_config_mode":"agent","synapse_config_snippet":{"enabled":true,"shared_dicts":[{"name":"seen","entries":1000}],"flow_by_axon":{"block":"local n = axon.shared.seen\nreturn nil\n","allow_block":false}}}|^    allow_block: false$'
   'agent_no_snippet|{"synapse_config_mode":"agent"}||^snippet:'
+  'agent_tags|{"synapse_config_mode":"agent","synapse_config_tags":["wan-edge","site-*"],"synapse_config_exclude_tags":["lab"]}|^exclude_tags: \["lab"\]$'
+  'agent_no_tags|{"synapse_config_mode":"agent"}||^(tags|exclude_tags):'
   'agent_file_logging|{"synapse_config_mode":"agent","synapse_config_logging_file_enabled":true,"synapse_config_logging_directory":"/var/log/synapse","synapse_config_logging_max_size":1048576,"synapse_config_logging_file_count":5}|^  file_logging_enabled: true$'
   'agent_no_file_logging_keys|{"synapse_config_mode":"agent"}||^  (file_logging_enabled|log_directory|max_log_size|log_file_count):'
 )
