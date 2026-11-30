@@ -73,6 +73,7 @@ VARIANTS=(
   'agent_snippet|{"synapse_config_mode":"agent","synapse_config_snippet":{"enabled":true,"shared_dicts":[{"name":"seen","entries":1000}],"flow_by_axon":{"block":"local n = axon.shared.seen\nreturn nil\n","allow_block":false}}}|^    allow_block: false$'
   'agent_no_snippet|{"synapse_config_mode":"agent"}||^snippet:'
   'agent_tags|{"synapse_config_mode":"agent","synapse_config_tags":["wan-edge","site-*"],"synapse_config_exclude_tags":["lab"]}|^exclude_tags: \["lab"\]$'
+  'agent_tags_max|{"synapse_config_mode":"agent","synapse_config_tags":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa*"]}|^tags: \["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\*"\]$'
   'agent_no_tags|{"synapse_config_mode":"agent"}||^(tags|exclude_tags):'
   'agent_file_logging|{"synapse_config_mode":"agent","synapse_config_logging_file_enabled":true,"synapse_config_logging_directory":"/var/log/synapse","synapse_config_logging_max_size":1048576,"synapse_config_logging_file_count":5}|^  file_logging_enabled: true$'
   'agent_no_file_logging_keys|{"synapse_config_mode":"agent"}||^  (file_logging_enabled|log_directory|max_log_size|log_file_count):'
@@ -138,6 +139,53 @@ for var in synapse_config_arxignis_log_sending_enabled synapse_config_pingora_pr
     echo "ok   legacy_vars $var"
   fi
 done
+
+# Segment selectors are checked by the role before anything is installed: 1 to
+# 64 of a-z, 0-9, _ and -, with an optional trailing *. The * is not counted.
+cat > "$OUT/select.yml" <<'PLAY'
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - "{{ role_dir }}/defaults/main.yml"
+  tasks:
+    - ansible.builtin.include_tasks: "{{ role_dir }}/tasks/select.yml"
+PLAY
+run_select() { # extra-vars JSON
+  GEN0SEC_REPO_KEY=select-test-key-not-a-secret ANSIBLE_BECOME=False \
+    ANSIBLE_LOCALHOST_WARNING=False ANSIBLE_INVENTORY_UNPARSED_WARNING=False \
+    ansible-playbook -i localhost, "$OUT/select.yml" -e "role_dir=$ROOT/roles/synapse" \
+    -e '{"ansible_facts":{"os_family":"Debian","distribution":"Ubuntu","distribution_major_version":"22","pkg_mgr":"apt"}}' \
+    -e "$1" </dev/null 2>&1
+}
+STEM64="$(printf 'a%.0s' $(seq 64))"
+STEM65="${STEM64}a"
+for sel in '"web"' '"web-*"' '"wan_edge-1"' "\"$STEM64*\"" "\"$STEM64\""; do
+  if out="$(run_select "{\"synapse_config_tags\":[$sel],\"synapse_config_exclude_tags\":[$sel]}")"; then
+    echo "ok   selector accepted $sel"
+  else
+    echo "FAIL selector $sel: refused"; echo "$out"; rc=1
+  fi
+done
+for sel in '"WAN-Edge"' '"*"' '"**"' '"we*b"' '"*web"' '"web-*-*"' '"a b"' '"web*x"' '""' "\"$STEM65\"" "\"$STEM65*\"" '5' 'null'; do
+  for var in synapse_config_tags synapse_config_exclude_tags; do
+    if out="$(run_select "{\"$var\":[$sel]}")"; then
+      echo "FAIL selector $var $sel: not refused"; rc=1
+    elif ! grep -q "$var" <<< "$out"; then
+      echo "FAIL selector $var $sel: refused without naming the variable"; echo "$out"; rc=1
+    else
+      echo "ok   selector refused $var $sel"
+    fi
+  done
+done
+for val in '"web"' '{"a":"b"}'; do
+  if out="$(run_select "{\"synapse_config_tags\":$val}")"; then
+    echo "FAIL selector list $val: not refused"; rc=1
+  else
+    echo "ok   selector list refused $val"
+  fi
+done
+
 if [ "$skipped" -gt 0 ]; then
   echo "NOTE: $skipped variant(s) were not checked with --check-config (no usable synapse binary)"
 fi
