@@ -594,3 +594,38 @@
           - rt_fresh is succeeded and rt_fresh is changed
           - rt_fresh.requests.single == 4
         fail_msg: "{{ rt_fresh | to_json }}"
+
+    # --- the single-call fallback keeps the queued order --------------------------
+    - name: Replay - one ruleset of an allow and a deny row, and 99 other allow rules
+      ansible.builtin.set_fact:
+        rp_rules: >-
+          {{ rp_rules | default({'a-x': {'name': 'rp-x', 'direction': 'ingress', 'protocol': 'tcp',
+                                         'destination_ports': '4000', 'action': 'allow'},
+                                 'zz-x': {'name': 'rp-x', 'direction': 'ingress', 'protocol': 'tcp',
+                                          'destination_ports': '4001', 'action': 'drop'}})
+             | combine({'f' ~ '%03d' % item: {'name': 'rp-f' ~ item, 'direction': 'ingress', 'protocol': 'tcp',
+                                              'destination_ports': (4100 + item) | string, 'action': 'allow'}}) }}
+      loop: "{{ range(99) | list }}"
+    - name: Replay - the batch endpoint is off
+      ansible.builtin.uri: {url: "{{ api }}/_batch/off", headers: "{{ auth }}"}
+    - name: Replay - the writes so far
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: rp_calls0
+    - name: Replay - 101 writes in two batches, sent one by one
+      gen0sec_policy: "{{ rs_base | combine({'firewall_rules': rp_rules}) }}"
+      register: rp_run
+    - name: Replay - the batch endpoint is back
+      ansible.builtin.uri: {url: "{{ api }}/_batch/on", headers: "{{ auth }}"}
+    - name: Replay - the writes of the run
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: rp_calls1
+    - name: "Check: replay - the fallback sends the allow rules before the deny"
+      vars:
+        rp_new: "{{ rp_calls1.json['items']['ws-1'][rp_calls0.json['items']['ws-1'] | length :] }}"
+      ansible.builtin.assert:
+        that:
+          - "rp_run.requests == {'batches': 0, 'single': 101}"
+          - rp_new | length == 101
+          - "rp_new | select('search', 'drop') | list | length == 1"
+          - "rp_new[-1] is search('drop')"
+        fail_msg: "{{ rp_run.requests | to_json }} / {{ rp_new | map('regex_replace', 'POST firewall-rules ', '') | join(' ') }}"

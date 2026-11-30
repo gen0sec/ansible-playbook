@@ -255,7 +255,8 @@ class Reconciler:
                     if self.batch_mode == "always":
                         raise ApiError(404, "the API has no batch endpoint (batch=always)")
                     # Older API: the rest one by one (none of this chunk was applied).
-                    ops = [o for c in chunks[n:] for o in c]
+                    done = {id(o) for c in chunks[:n] for o in c}
+                    ops = [o for o in ops if id(o) not in done]
                     self.refuse_retag()
                     break
             else:
