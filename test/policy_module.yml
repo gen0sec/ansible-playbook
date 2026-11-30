@@ -629,3 +629,37 @@
           - "rp_new | select('search', 'drop') | list | length == 1"
           - "rp_new[-1] is search('drop')"
         fail_msg: "{{ rp_run.requests | to_json }} / {{ rp_new | map('regex_replace', 'POST firewall-rules ', '') | join(' ') }}"
+
+    # --- a tag that differs from a segment tag only in case ------------------------
+    - name: Case - the writes so far
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: cs_calls0
+    - name: Case - a rule tag in other case than the segment tag
+      gen0sec_policy: >-
+        {{ rs_base | combine({'segment_tags': ['wan-edge'], 'firewall_rules': {'cs-a': {'name': 'cs', 'direction': 'ingress',
+             'action': 'allow', 'destination_ports': '5001', 'tags': ['Wan-Edge']}}}) }}
+      register: cs_rule
+      ignore_errors: true
+    - name: Case - an extra tag in other case than the segment tag
+      gen0sec_policy: >-
+        {{ rs_base | combine({'segment_tags': ['wan-edge'], 'extra_tags': ['WAN-EDGE'], 'firewall_rules': {}}) }}
+      register: cs_extra
+      ignore_errors: true
+    - name: Case - the writes after the refusals
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: cs_calls1
+    - name: Case - a plain label is still a label
+      gen0sec_policy: >-
+        {{ rs_base | combine({'segment_tags': ['wan-edge'], 'firewall_rules': {'cs-a': {'name': 'cs', 'direction': 'ingress',
+             'action': 'allow', 'destination_ports': '5001', 'tags': ['manual']}}}) }}
+      register: cs_label
+    - name: "Check: tags - a tag that differs from a segment tag only in case is refused, a label is not"
+      ansible.builtin.assert:
+        that:
+          - cs_rule is failed
+          - "\"'Wan-Edge'\" in cs_rule.msg and 'wan-edge' in cs_rule.msg"
+          - cs_extra is failed
+          - "\"'WAN-EDGE'\" in cs_extra.msg"
+          - cs_calls1.json['items']['ws-1'] | length == cs_calls0.json['items']['ws-1'] | length
+          - cs_label is succeeded and cs_label is changed
+        fail_msg: "{{ cs_rule | to_json }} / {{ cs_extra | to_json }} / {{ cs_label | to_json }}"

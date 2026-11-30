@@ -454,6 +454,21 @@ class Reconciler:
         run: the desired ones, and the stored ones it leaves in place. Also
         notes the rulesets whose stored rows change their segment tags."""
         p = self.m.params
+        folded = {s.lower(): s for s in self.segments}
+
+        def typo(where, t):
+            if t not in self.segments and t.lower() in folded:
+                self.m.fail_json(msg="%s: tag %r differs only in case from the segment tag %r; "
+                                     "write it exactly, or pick another name for a label"
+                                     % (where, t, folded[t.lower()]))
+
+        for t in p["extra_tags"]:
+            typo("extra_tags", t)
+        for coll in ("firewall_rules", "access_rules", "smart_firewall_rules", "waf_rules"):
+            for key, spec in p[coll].items():
+                for t in spec.get("tags") or []:
+                    typo("%s %r" % (coll, key), t)
+
         def segs(tags):
             return frozenset(self.segments & set(tags or []))
 
