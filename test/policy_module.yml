@@ -442,3 +442,79 @@
       ansible.builtin.assert:
         that: big_one is failed and 'more than one batch' in big_one.msg
         fail_msg: "{{ big_one.msg | default('') }}"
+
+    # --- rulesets are checked against the stored rows too ------------------------
+    - name: Rulesets - the policy without managed catalogues, access or smart firewall rules
+      ansible.builtin.set_fact:
+        rs_base: >-
+          {{ base | combine({'managed_ids': None, 'managed_smart_firewall': None, 'access_rules': {},
+               'smart_firewall_rules': {}, 'prune': false}) }}
+        rs_web_mixed:
+          a: {name: web, direction: ingress, action: allow, tags: [wan-edge]}
+          b: {name: web, direction: ingress, action: allow}
+    - name: Rulesets - the writes so far
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: rs_calls0
+    - name: Rulesets - the workspace has the segment tag, the policy does not list it
+      gen0sec_policy: "{{ rs_base | combine({'segment_tags': [], 'firewall_rules': rs_web_mixed}) }}"
+      register: rs_known
+      ignore_errors: true
+    - name: Rulesets - the writes after the refusal
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: rs_calls1
+    - name: "Check: rulesets - an existing segment tag counts, and nothing is sent"
+      ansible.builtin.assert:
+        that:
+          - rs_known is failed
+          - "\"ruleset 'web'\" in rs_known.msg"
+          - "'needs the same segment tags' in rs_known.msg"
+          - rs_calls1.json['items']['ws-1'] | length == rs_calls0.json['items']['ws-1'] | length
+        fail_msg: "{{ rs_known.msg | default('') }} / {{ rs_calls1.json['items']['ws-1'][rs_calls0.json['items']['ws-1'] | length :] | to_json }}"
+
+    - name: Rulesets - an unowned stored row of the ruleset, left alone by unowned=keep
+      ansible.builtin.uri:
+        url: "{{ ws_path }}/firewall-rules"
+        method: POST
+        status_code: 201
+        headers: "{{ auth }}"
+        body_format: json
+        body: {name: web, direction: ingress, protocol: tcp, destination_ports: "8081", action: drop, tags: [manual]}
+      register: rs_unowned
+    - name: Rulesets - the writes with the unowned row in place
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: rs_calls2
+    - name: Rulesets - the policy tags its own row of that ruleset
+      gen0sec_policy: >-
+        {{ rs_base | combine({'segment_tags': ['wan-edge'],
+             'firewall_rules': {'a': {'name': 'web', 'direction': 'ingress', 'action': 'allow', 'tags': ['wan-edge']}}}) }}
+      register: rs_stored
+      ignore_errors: true
+    - name: Rulesets - the writes after the second refusal
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: rs_calls3
+    - name: Rulesets - remove the unowned row again
+      ansible.builtin.uri:
+        url: "{{ ws_path }}/firewall-rules/{{ rs_unowned.json.id }}"
+        method: DELETE
+        status_code: 204
+        headers: "{{ auth }}"
+    - name: "Check: rulesets - an unowned stored row counts, and nothing is sent"
+      ansible.builtin.assert:
+        that:
+          - rs_stored is failed
+          - "\"ruleset 'web'\" in rs_stored.msg"
+          - "'needs the same segment tags' in rs_stored.msg"
+          - rs_calls3.json['items']['ws-1'] | length == rs_calls2.json['items']['ws-1'] | length
+        fail_msg: "{{ rs_stored.msg | default('') }} / {{ rs_calls3.json['items']['ws-1'][rs_calls2.json['items']['ws-1'] | length :] | to_json }}"
+
+    - name: Rulesets - a rule that is not a mapping
+      gen0sec_policy: "{{ rs_base | combine({'firewall_rules': {'a': None}}) }}"
+      register: rs_null
+      ignore_errors: true
+    - name: "Check: rulesets - a rule that is not a mapping is refused with a message"
+      ansible.builtin.assert:
+        that:
+          - rs_null is failed
+          - "'must be a mapping' in rs_null.msg"
+          - "'Traceback' not in rs_null.msg"
+        fail_msg: "{{ rs_null | to_json }}"

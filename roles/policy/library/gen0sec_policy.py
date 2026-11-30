@@ -212,6 +212,9 @@ class Reconciler:
         # Writes collected in order, sent by flush().
         self.ops = []
         self.sent = {"batches": 0, "single": 0}
+        self.listed = {}
+        self.segments = set()
+        self.retagged = []
 
     def note(self, coll, action, key, before=None, after=None):
         self.actions.setdefault(coll, {"created": [], "updated": [], "deleted": []})[action].append(key)
@@ -327,17 +330,7 @@ class Reconciler:
                     self.m.fail_json(msg="%s: %r and another entry are the same rule (%s)" % (coll, label, ident))
                 rekeyed[ident] = spec
             desired_map = rekeyed
-        owned = {}
-        unowned = []
-        for obj in self.c.list(self.ws + path):
-            if self.owner not in (obj.get("tags") or []):
-                unowned.append(obj)
-                continue
-            key = identity(obj)
-            if key is None or key in owned:
-                # A tagged rule without a marker, or a duplicate: leave it alone.
-                continue
-            owned[key] = obj
+        owned, unowned, _ = self.classify(self.stored(path), identity)
 
         for key, spec in sorted(desired_map.items(), key=lambda kv: (open_first(kv[1]), kv[0])):
             want = dict(spec)
@@ -374,6 +367,27 @@ class Reconciler:
                 self.note(coll, "deleted", key, before=body_of(cur, fields))
                 self.write("DELETE", "%s/%s" % (path, cur["id"]), current=cur, missing_ok=True)
 
+    def stored(self, path):
+        """The stored rules of a collection, listed once per run."""
+        if path not in self.listed:
+            self.listed[path] = self.c.list(self.ws + path)
+        return self.listed[path]
+
+    def classify(self, objs, identity):
+        """(owned by identity, unowned, left alone: a tagged rule without a
+        marker, or a duplicate)."""
+        owned, unowned, ignored = {}, [], []
+        for obj in objs:
+            if self.owner not in (obj.get("tags") or []):
+                unowned.append(obj)
+                continue
+            key = identity(obj)
+            if key is None or key in owned:
+                ignored.append(obj)
+                continue
+            owned[key] = obj
+        return owned, unowned, ignored
+
     @staticmethod
     def marker_key(obj):
         m = MARKER.search(obj.get("description") or "")
@@ -408,9 +422,8 @@ class Reconciler:
     def segment_tags(self, names):
         """Every name an active segment tag of the workspace, before any rule
         that carries it: created, or switched on. Never switched off."""
-        if not names:
-            return
         have = {t.get("name"): t for t in self.c.list(self.ws + "/tags")}
+        self.segments = {n for n, t in have.items() if t.get("segment")} | set(names)
         for name in sorted(set(names)):
             cur = have.get(name)
             if cur is None:
@@ -424,9 +437,44 @@ class Reconciler:
                 self.note("segment_tags", "updated", name, before={"segment": False}, after={"segment": True})
                 self.write("PUT", "/tags/%s" % cur["id"], body, cur)
 
+    def check_rulesets(self):
+        """The API refuses a ruleset (firewall rules of one name) whose rows
+        carry different segment tags, and with it the whole batch: say which,
+        before anything is sent. The rows are those that will exist after the
+        run: the desired ones, and the stored ones it leaves in place. Also
+        notes the rulesets whose stored rows change their segment tags."""
+        p = self.m.params
+        def segs(tags):
+            return frozenset(self.segments & set(tags or []))
+
+        owned, unowned, ignored = self.classify(self.stored("/firewall-rules"), self.marker_key)
+        rows = {}  # name -> [(label, segment tags, stored row's segment tags or None)]
+        for key, spec in p["firewall_rules"].items():
+            cur = owned.get(key)
+            rows.setdefault(spec.get("name"), []).append(
+                (key, segs(set(self.tags) | set(spec.get("tags") or [])), segs(cur.get("tags")) if cur else None))
+        stay = ignored + ([] if self.unowned == "delete" else unowned)
+        if not self.prune:
+            stay += [o for k, o in owned.items() if k not in p["firewall_rules"]]
+        for obj in stay:
+            seg = segs(obj.get("tags"))
+            rows.setdefault(obj.get("name"), []).append(("stored:%s" % obj["id"][:8], seg, seg))
+        retagged = []
+        for name, group in sorted(rows.items(), key=lambda kv: str(kv[0])):
+            sets = {}
+            for label, seg, _ in group:
+                sets.setdefault(seg, []).append(label)
+            if len(sets) > 1:
+                self.m.fail_json(msg="firewall_rules ruleset %r: every rule of one name needs the same segment tags, got %s"
+                                 % (name, {", ".join(sorted(s)) or "none": sorted(k) for s, k in sets.items()}))
+            if len(group) > 1 and any(old is not None and old != seg for _, seg, old in group):
+                retagged.append(name)
+        self.retagged = retagged
+
     def run(self):
         p = self.m.params
         self.segment_tags(p["segment_tags"])
+        self.check_rulesets()
         if p.get("managed_ids") is not None:
             cfg = p["managed_ids"]
             tiers = cfg.get("tiers") or {}
@@ -506,22 +554,13 @@ def main():
     bad = [t for t in p["segment_tags"] if not SEGMENT_NAME.match(t)]
     if bad:
         module.fail_json(msg="segment_tags %s: a segment tag is 1 to 64 of a-z, 0-9, _ and -" % bad)
-    segments = set(p["segment_tags"])
     for coll in ("firewall_rules", "access_rules", "smart_firewall_rules", "waf_rules"):
         for key, spec in p[coll].items():
-            tags = spec.get("tags") if isinstance(spec, dict) else None
+            if not isinstance(spec, dict):
+                module.fail_json(msg="%s %r: a rule must be a mapping of fields" % (coll, key))
+            tags = spec.get("tags")
             if tags is not None and (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)):
                 module.fail_json(msg="%s %r: tags must be a list of names" % (coll, key))
-    # The API refuses a ruleset (firewall rules of one name) whose rows carry
-    # different segment tags, and with it the whole batch: say which, first.
-    rulesets = {}
-    for key, spec in p["firewall_rules"].items():
-        seg = tuple(sorted(segments & set(spec.get("tags") or [])))
-        rulesets.setdefault(spec.get("name"), {}).setdefault(seg, []).append(key)
-    for name, sets in sorted(rulesets.items(), key=lambda kv: str(kv[0])):
-        if len(sets) > 1:
-            module.fail_json(msg="firewall_rules ruleset %r: every rule of one name needs the same segment tags, got %s"
-                             % (name, {", ".join(s) or "none": sorted(k) for s, k in sets.items()}))
     try:
         client = Client(p["endpoint"], p["api_key"], p["timeout"], p["user_agent"])
         r = Reconciler(module, client)
