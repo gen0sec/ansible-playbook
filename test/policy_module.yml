@@ -518,3 +518,79 @@
           - "'must be a mapping' in rs_null.msg"
           - "'Traceback' not in rs_null.msg"
         fail_msg: "{{ rs_null | to_json }}"
+
+    # --- single calls cannot re-tag a ruleset of several rows ---------------------
+    - name: Re-tag - a ruleset of three rows, untagged
+      ansible.builtin.set_fact:
+        rt_rows:
+          a: {name: tri, direction: ingress, protocol: tcp, destination_ports: "3001", action: allow}
+          b: {name: tri, direction: ingress, protocol: tcp, destination_ports: "3002", action: allow}
+          c: {name: tri, direction: ingress, protocol: tcp, destination_ports: "3003", action: allow}
+          d: {name: tri2, direction: ingress, protocol: tcp, destination_ports: "3021", action: allow}
+          e: {name: tri2, direction: ingress, protocol: tcp, destination_ports: "3022", action: allow}
+          f: {name: tri2, direction: ingress, protocol: tcp, destination_ports: "3023", action: allow}
+        rt_tagged:
+          a: {name: tri, direction: ingress, protocol: tcp, destination_ports: "3001", action: allow, tags: [tri-seg]}
+          b: {name: tri, direction: ingress, protocol: tcp, destination_ports: "3002", action: allow, tags: [tri-seg]}
+          c: {name: tri, direction: ingress, protocol: tcp, destination_ports: "3003", action: allow, tags: [tri-seg]}
+        rt_tagged2:
+          d: {name: tri2, direction: ingress, protocol: tcp, destination_ports: "3021", action: allow, tags: [tri-seg]}
+          e: {name: tri2, direction: ingress, protocol: tcp, destination_ports: "3022", action: allow, tags: [tri-seg]}
+          f: {name: tri2, direction: ingress, protocol: tcp, destination_ports: "3023", action: allow, tags: [tri-seg]}
+    - name: Re-tag - create the ruleset
+      gen0sec_policy: "{{ rs_base | combine({'firewall_rules': rt_rows}) }}"
+      register: rt_create
+    - name: Re-tag - the writes so far
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: rt_calls0
+    - name: Re-tag - batch=never would tag the rows one by one
+      gen0sec_policy: >-
+        {{ rs_base | combine({'batch': 'never', 'segment_tags': ['tri-seg'], 'firewall_rules': rt_tagged}) }}
+      register: rt_never
+      ignore_errors: true
+    - name: Re-tag - batch=never in check mode
+      gen0sec_policy: >-
+        {{ rs_base | combine({'batch': 'never', 'segment_tags': ['tri-seg'], 'firewall_rules': rt_tagged}) }}
+      check_mode: true
+      register: rt_never_check
+      ignore_errors: true
+    - name: Re-tag - the batch endpoint is off, batch=auto falls back to single calls
+      ansible.builtin.uri: {url: "{{ api }}/_batch/off", headers: "{{ auth }}"}
+    - name: Re-tag - the fallback would tag the rows one by one
+      gen0sec_policy: "{{ rs_base | combine({'segment_tags': ['tri-seg'], 'firewall_rules': rt_tagged2}) }}"
+      register: rt_auto
+      ignore_errors: true
+    - name: Re-tag - a new tagged ruleset of three rows, no batch endpoint
+      gen0sec_policy: >-
+        {{ rs_base | combine({'segment_tags': ['fresh-seg'], 'firewall_rules': {
+             'fa': {'name': 'fresh', 'direction': 'ingress', 'action': 'allow', 'destination_ports': '3011', 'tags': ['fresh-seg']},
+             'fb': {'name': 'fresh', 'direction': 'ingress', 'action': 'allow', 'destination_ports': '3012', 'tags': ['fresh-seg']},
+             'fc': {'name': 'fresh', 'direction': 'ingress', 'action': 'allow', 'destination_ports': '3013', 'tags': ['fresh-seg']}}}) }}
+      register: rt_fresh
+      ignore_errors: true
+    - name: Re-tag - the batch endpoint is back
+      ansible.builtin.uri: {url: "{{ api }}/_batch/on", headers: "{{ auth }}"}
+    - name: Re-tag - the writes after the refusals
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: rt_calls1
+    - name: "Check: re-tag - single calls refuse to re-tag a ruleset of several rows, before any write"
+      vars:
+        rt_new: "{{ rt_calls1.json['items']['ws-1'][rt_calls0.json['items']['ws-1'] | length :] }}"
+      ansible.builtin.assert:
+        that:
+          - rt_never is failed
+          - "\"ruleset 'tri'\" in rt_never.msg"
+          - "'batch endpoint' in rt_never.msg"
+          - rt_never_check is failed
+          - "\"ruleset 'tri'\" in rt_never_check.msg"
+          - rt_auto is failed
+          - "\"ruleset 'tri2'\" in rt_auto.msg"
+          - "'batch endpoint' in rt_auto.msg"
+          - "rt_new | select('search', 'PUT firewall-rules') | list | length == 0"
+        fail_msg: "{{ rt_never.msg | default('') }} / {{ rt_never_check.msg | default('') }} / {{ rt_auto.msg | default('') }} / {{ rt_new | to_json }}"
+    - name: "Check: re-tag - a new tagged ruleset is not refused"
+      ansible.builtin.assert:
+        that:
+          - rt_fresh is succeeded and rt_fresh is changed
+          - rt_fresh.requests.single == 4
+        fail_msg: "{{ rt_fresh | to_json }}"

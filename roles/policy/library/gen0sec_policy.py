@@ -236,6 +236,14 @@ class Reconciler:
                          "if_match": if_match(current)["If-Match"] if current is not None else None,
                          "missing_ok": missing_ok, "group": group})
 
+    def refuse_retag(self):
+        """One by one, a ruleset of several rows is inconsistent between its
+        first and its last write, and the API refuses that."""
+        if self.retagged:
+            self.m.fail_json(msg="ruleset %s: its rows change their segment tags, which needs the batch endpoint "
+                                 "(one transaction); single calls cannot do it"
+                                 % ", ".join(repr(n) for n in self.retagged))
+
     def flush(self):
         ops, self.ops = self.ops, []
         if not ops:
@@ -248,6 +256,7 @@ class Reconciler:
                         raise ApiError(404, "the API has no batch endpoint (batch=always)")
                     # Older API: the rest one by one (none of this chunk was applied).
                     ops = [o for c in chunks[n:] for o in c]
+                    self.refuse_retag()
                     break
             else:
                 return
@@ -475,6 +484,8 @@ class Reconciler:
         p = self.m.params
         self.segment_tags(p["segment_tags"])
         self.check_rulesets()
+        if self.batch_mode == "never":
+            self.refuse_retag()
         if p.get("managed_ids") is not None:
             cfg = p["managed_ids"]
             tiers = cfg.get("tiers") or {}
