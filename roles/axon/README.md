@@ -32,7 +32,7 @@ working examples, see the axon use-cases in
 | Variable | Default | Meaning |
 |---|---|---|
 | `axon_files` | `[]` | Lua files on the control machine: absolute, or relative to the playbook's directory or its `files/`. Each is installed under `axon_dir` with its own name; the names must be distinct and end in `.lua`. |
-| `axon_dir` | `/etc/synapse/axon` | Where they go. A directory of their own: `/`, `/etc` and `/etc/synapse` are refused. A trailing `/` is ignored. |
+| `axon_dir` | `/etc/synapse/axon` | Where they go. A directory of their own: `/`, `/etc`, `/etc/synapse` and a path with a `.` or `..` segment are refused. A trailing `/` is ignored. |
 | `axon_owner`, `axon_group` | `root` | Owner of the directory and the files, which are mode 0644. Synapse refuses a snippet file that is world-writable or owned by another user than the one it runs as (`synapse_config_daemon_user`, root by default). |
 | `axon_prune` | `false` | `true` removes the `*.lua` files in `axon_dir` that `axon_files` does not list, such as a renamed snippet. Nothing else in the directory is touched. |
 | `axon_manage_service` | `true` | `false` skips the reload (for tests). |

@@ -10,12 +10,14 @@
     that:
       - axon_files is not string
       - axon_path is match('^/.+')
+      - axon_path is not search('/[.][.]?(/|$)')
       - axon_path not in ['/etc', '/etc/synapse']
       - axon_files | map('basename') | unique | length == axon_files | length
       - axon_files | map('basename') | select('match', '.*\.lua$') | list | length == axon_files | length
     fail_msg: >-
       axon_files must be a list of .lua files with distinct file names, and
-      axon_dir an absolute directory of its own (not /, /etc or /etc/synapse).
+      axon_dir an absolute directory of its own, without . or .. segments
+      (not /, /etc or /etc/synapse).
     quiet: true
 
 - name: Create the axon snippet directory
