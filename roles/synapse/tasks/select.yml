@@ -56,7 +56,7 @@
 
 - name: Check the segment selectors
   vars:
-    synapse_selector_re: '^[a-z0-9_-]{1,64}\*?$'
+    synapse_selector_re: '^[a-z0-9_-]{1,64}\*?\Z'
   ansible.builtin.assert:
     that:
       - item.value is sequence and item.value is not string and item.value is not mapping

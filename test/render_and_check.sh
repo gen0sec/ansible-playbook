@@ -167,7 +167,8 @@ for sel in '"web"' '"web-*"' '"wan_edge-1"' "\"$STEM64*\"" "\"$STEM64\""; do
     echo "FAIL selector $sel: refused"; echo "$out"; rc=1
   fi
 done
-for sel in '"WAN-Edge"' '"*"' '"**"' '"we*b"' '"*web"' '"web-*-*"' '"a b"' '"web*x"' '""' "\"$STEM65\"" "\"$STEM65*\"" '5' 'null'; do
+for sel in '"WAN-Edge"' '"*"' '"**"' '"we*b"' '"*web"' '"web-*-*"' '"a b"' '"web*x"' '""' "\"$STEM65\"" "\"$STEM65*\"" '5' 'null' \
+  '"web\n"' '"web*\n"' "\"$STEM64\\n\""; do
   for var in synapse_config_tags synapse_config_exclude_tags; do
     if out="$(run_select "{\"$var\":[$sel]}")"; then
       echo "FAIL selector $var $sel: not refused"; rc=1
