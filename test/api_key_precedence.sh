@@ -18,6 +18,10 @@ trap 'rm -rf "$work"' EXIT
 
 # Unmodified playbook; real defaults; stub tasks.
 cp "$here/playbook.yml" "$work/playbook.yml"
+# The axon role reads no API key and does nothing while axon_files is empty
+# (its default): the real role, not a stub.
+mkdir -p "$work/roles"
+ln -s "$here/roles/axon" "$work/roles/axon"
 for role in synapse fail2ban; do
   mkdir -p "$work/roles/$role/tasks"
   ln -s "$here/roles/$role/defaults" "$work/roles/$role/defaults"
