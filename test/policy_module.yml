@@ -554,12 +554,18 @@
       check_mode: true
       register: rt_never_check
       ignore_errors: true
+    - name: Re-tag - the writes after the batch=never refusals
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: rt_calls_never
     - name: Re-tag - the batch endpoint is off, batch=auto falls back to single calls
       ansible.builtin.uri: {url: "{{ api }}/_batch/off", headers: "{{ auth }}"}
     - name: Re-tag - the fallback would tag the rows one by one
       gen0sec_policy: "{{ rs_base | combine({'segment_tags': ['tri-seg'], 'firewall_rules': rt_tagged2}) }}"
       register: rt_auto
       ignore_errors: true
+    - name: Re-tag - the writes after the fallback refusal
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: rt_calls_auto
     - name: Re-tag - a new tagged ruleset of three rows, no batch endpoint
       gen0sec_policy: >-
         {{ rs_base | combine({'segment_tags': ['fresh-seg'], 'firewall_rules': {
@@ -570,12 +576,10 @@
       ignore_errors: true
     - name: Re-tag - the batch endpoint is back
       ansible.builtin.uri: {url: "{{ api }}/_batch/on", headers: "{{ auth }}"}
-    - name: Re-tag - the writes after the refusals
-      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
-      register: rt_calls1
     - name: "Check: re-tag - single calls refuse to re-tag a ruleset of several rows, before any write"
       vars:
-        rt_new: "{{ rt_calls1.json['items']['ws-1'][rt_calls0.json['items']['ws-1'] | length :] }}"
+        rt_never_new: "{{ rt_calls_never.json['items']['ws-1'][rt_calls0.json['items']['ws-1'] | length :] }}"
+        rt_auto_new: "{{ rt_calls_auto.json['items']['ws-1'][rt_calls_never.json['items']['ws-1'] | length :] }}"
       ansible.builtin.assert:
         that:
           - rt_never is failed
@@ -586,8 +590,9 @@
           - rt_auto is failed
           - "\"ruleset 'tri2'\" in rt_auto.msg"
           - "'batch endpoint' in rt_auto.msg"
-          - "rt_new | select('search', 'PUT firewall-rules') | list | length == 0"
-        fail_msg: "{{ rt_never.msg | default('') }} / {{ rt_never_check.msg | default('') }} / {{ rt_auto.msg | default('') }} / {{ rt_new | to_json }}"
+          - rt_never_new | length == 0
+          - "rt_auto_new | select('search', '^(POST tags|(PUT|POST|DELETE) firewall-rules)') | list | length == 0"
+        fail_msg: "{{ rt_never.msg | default('') }} / {{ rt_never_check.msg | default('') }} / {{ rt_auto.msg | default('') }} / {{ rt_never_new | to_json }} / {{ rt_auto_new | to_json }}"
     - name: "Check: re-tag - a new tagged ruleset is not refused"
       ansible.builtin.assert:
         that:
