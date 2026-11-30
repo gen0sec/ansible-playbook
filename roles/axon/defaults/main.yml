@@ -6,7 +6,8 @@
 
 # Lua files on the control machine. An absolute path, or one relative to the
 # playbook's directory (or its files/ directory). Each is installed under
-# axon_dir with its own file name. Empty: the role does nothing.
+# axon_dir with its own file name. Empty: the role does nothing, unless
+# axon_prune is true: then it removes every *.lua file in axon_dir.
 axon_files: []
 
 # Where the files go on the host. synapse_config_snippet names them there,

@@ -1,10 +1,16 @@
 ---
+# One spelling of the directory for every task below: "/opt/axon/" and
+# "/opt/axon/." would otherwise slip past the check and miss the keep list.
+- name: Normalise the axon snippet directory
+  ansible.builtin.set_fact:
+    axon_path: "{{ axon_dir | regex_replace('/+', '/') | regex_replace('(/[.])*/?$', '') }}"
+
 - name: Check the axon variables
   ansible.builtin.assert:
     that:
       - axon_files is not string
-      - axon_dir is match('^/.+')
-      - axon_dir not in ['/', '/etc', '/etc/synapse']
+      - axon_path is match('^/.+')
+      - axon_path not in ['/etc', '/etc/synapse']
       - axon_files | map('basename') | unique | length == axon_files | length
       - axon_files | map('basename') | select('match', '.*\.lua$') | list | length == axon_files | length
     fail_msg: >-
@@ -14,17 +20,18 @@
 
 - name: Create the axon snippet directory
   ansible.builtin.file:
-    path: "{{ axon_dir }}"
+    path: "{{ axon_path }}"
     state: directory
     owner: "{{ axon_owner }}"
     group: "{{ axon_group }}"
     mode: "0755"
+  when: axon_files | length > 0
 
 # Whoever can write these runs code inside the agent: the owner only.
 - name: Install the axon snippet files
   ansible.builtin.copy:
     src: "{{ item }}"
-    dest: "{{ axon_dir }}/{{ item | basename }}"
+    dest: "{{ axon_path }}/{{ item | basename }}"
     owner: "{{ axon_owner }}"
     group: "{{ axon_group }}"
     mode: "0644"
@@ -35,7 +42,7 @@
 
 - name: Find axon snippet files that are no longer listed
   ansible.builtin.find:
-    paths: "{{ axon_dir }}"
+    paths: "{{ axon_path }}"
     patterns: "*.lua"
     file_type: file
   register: axon_found
@@ -47,7 +54,7 @@
     state: absent
   loop: >-
     {{ axon_found.files | map(attribute='path')
-       | reject('in', axon_files | map('basename') | map('regex_replace', '^', axon_dir ~ '/') | list)
+       | reject('in', axon_files | map('basename') | map('regex_replace', '^', axon_path ~ '/') | list)
        | list }}
   loop_control:
     label: "{{ item | basename }}"
