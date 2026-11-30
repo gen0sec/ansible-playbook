@@ -23,6 +23,7 @@
     workspace_id: "{{ policy_ws.workspace_id }}"
     owner_tag: "{{ policy_owner_tag }}"
     extra_tags: "{{ policy_ws.tags | default([]) }}"
+    segment_tags: "{{ policy_ws.segment_tags | default([]) }}"
     prune: "{{ policy_prune }}"
     unowned: "{{ policy_ws.unowned | default('keep') }}"
     batch: "{{ policy_ws.batch | default('auto') }}"

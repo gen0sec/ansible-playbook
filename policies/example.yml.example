@@ -11,6 +11,11 @@ unowned: keep
 # Tags put on every managed rule, next to "ansible".
 tags: [example]
 
+# Segment tags: a rule that carries one (its own tags: [...]) reaches only the
+# agents whose selectors match it (synapse_config_tags). Created as segment
+# tags if missing; never switched off or deleted.
+segment_tags: []
+
 # auto: all writes in one transaction (batch endpoint), single calls on an API
 # without it; always: fail without it; never: single calls.
 batch: auto

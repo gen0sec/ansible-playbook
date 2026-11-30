@@ -11,6 +11,19 @@
 # - proxy: Full reverse proxy functionality (default)
 {% set synapse_mode = synapse_config_mode | default('agent') %}
 mode: {{ synapse_mode | quote }}
+{% if synapse_config_tags | default([]) or synapse_config_exclude_tags | default([]) %}
+
+# Rule segmentation: the agent loads the rules the platform tagged with a
+# segment tag only when one of their tags matches `tags` and none matches
+# `exclude_tags`. Untagged rules always load. A trailing * is a prefix
+# wildcard. `tags` is also the agent's tags in the heartbeat.
+{% if synapse_config_tags | default([]) %}
+tags: {{ synapse_config_tags | to_json }}
+{% endif %}
+{% if synapse_config_exclude_tags | default([]) %}
+exclude_tags: {{ synapse_config_exclude_tags | to_json }}
+{% endif %}
+{% endif %}
 
 # Network Configuration
 network:

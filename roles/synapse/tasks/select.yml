@@ -54,6 +54,24 @@
       synapse_version needs synapse_package_state: present (a version is a pin).
     quiet: true
 
+- name: Check the segment selectors
+  vars:
+    synapse_selector_re: '^[a-z0-9_-]{1,64}\*?\Z'
+  ansible.builtin.assert:
+    that:
+      - item.value is sequence and item.value is not string and item.value is not mapping
+      - item.value | reject('string') | list | length == 0
+      - item.value | reject('match', synapse_selector_re) | list | length == 0
+    fail_msg: >-
+      {{ item.name }} must be a list of selectors, each 1 to 64 of a-z, 0-9, _
+      and -, with an optional trailing * (for example wan-edge or site-*).
+      Upper case, spaces, a bare * and a * anywhere but the end are refused.
+    quiet: true
+  loop:
+    - {name: synapse_config_tags, value: "{{ synapse_config_tags | default([]) }}"}
+    - {name: synapse_config_exclude_tags, value: "{{ synapse_config_exclude_tags | default([]) }}"}
+  loop_control: {label: "{{ item.name }}"}
+
 - name: Choose the package
   ansible.builtin.set_fact:
     synapse_mode: "{{ synapse_config_mode | default('agent') }}"
