@@ -224,6 +224,15 @@ daemon:
   group: {{ synapse_config_daemon_group | default('root') | to_json }}
   chown_pid_file: {{ synapse_config_daemon_chown_pid_file | default(true) | lower }}
 
+{% if synapse_config_snippet | default({}) %}
+# Axon Lua snippets (flow_by_axon / access_by_axon), from
+# synapse_config_snippet as given. The Lua files a `file:` or `files:` names
+# are not this role's: ship them before this role runs, because the
+# `synapse --check-config` that guards this file loads them.
+snippet:
+  {{ synapse_config_snippet | to_nice_yaml(indent=2, sort_keys=false) | indent(2) | trim }}
+{% endif %}
+
 {% if synapse_mode != 'agent' %}
 # Proxy Configuration (proxy mode only)
 proxy:
