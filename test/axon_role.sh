@@ -7,9 +7,11 @@
 #   - a second run changes nothing, and a changed source changes one file;
 #   - axon_prune false leaves an unlisted .lua file, true removes it and
 #     keeps the listed files and anything that is not .lua;
-#   - an empty axon_files does nothing;
-#   - the variable checks refuse a duplicate name, a file that is not .lua
-#     and axon_dir "/";
+#   - an empty axon_files does nothing, unless axon_prune is true: then it
+#     removes the .lua files (and creates no directory that is missing);
+#   - a trailing slash on axon_dir keeps the listed files when pruning;
+#   - the variable checks refuse a duplicate name, a file that is not .lua,
+#     axon_dir "/" and "/etc/synapse/";
 #   - playbook.yml runs axon before synapse (the synapse role's config check
 #     loads the files).
 set -u
@@ -84,6 +86,31 @@ rm -rf "$OUT/dest"
 run empty '{"axon_files":[]}'
 if [ ! -e "$OUT/dest" ] && [ "$(changed empty)" = "0" ]; then ok "an empty axon_files does nothing"; else bad "an empty axon_files changed something"; fi
 
+if run emptymissing '{"axon_files":[],"axon_prune":true}' && [ ! -e "$OUT/dest" ]; then
+  ok "an empty axon_files with axon_prune true and no directory creates nothing"
+else
+  bad "an empty axon_files with axon_prune true and no directory failed or created it"
+fi
+
+mkdir -p "$OUT/dest"
+printf 'return nil\n' > "$OUT/dest/50_gone.lua"
+printf 'keep\n' > "$OUT/dest/README.txt"
+run emptyprune '{"axon_files":[],"axon_prune":true}'
+if [ ! -e "$OUT/dest/50_gone.lua" ] && [ -f "$OUT/dest/README.txt" ]; then
+  ok "an empty axon_files with axon_prune true removes the last .lua file"
+else
+  bad "an empty axon_files with axon_prune true left: $(find "$OUT/dest" -type f -exec basename {} \; | tr '\n' ' ')"
+fi
+
+slash="{\"axon_files\":$files,\"axon_prune\":true,\"axon_dir\":\"$OUT/dest/\"}"
+run slash "$slash"
+run slash2 "$slash"
+if [ -f "$OUT/dest/00_common.lua" ] && [ -f "$OUT/dest/10_tag.lua" ] && [ "$(changed slash2)" = "0" ]; then
+  ok "axon_dir with a trailing slash keeps the listed files"
+else
+  bad "axon_dir with a trailing slash: changed=$(changed slash2), left: $(find "$OUT/dest" -type f -exec basename {} \; | tr '\n' ' ')"
+fi
+
 refused() {  # LOG WHAT VARS: the run must fail on the variable check
   if run "$1" "$3"; then bad "$2 was accepted"
   elif grep -q "axon_files must be a list" "$OUT/$1.log"; then ok "$2 is refused"
@@ -93,6 +120,7 @@ refused() {  # LOG WHAT VARS: the run must fail on the variable check
 refused dup "a duplicate file name" "{\"axon_files\":[\"$OUT/src/a/00_common.lua\",\"$OUT/src/b/00_common.lua\"]}"
 refused txt "a file that is not .lua" "{\"axon_files\":[\"$OUT/src/a/notes.txt\"]}"
 refused root "axon_dir /" "{\"axon_files\":$files,\"axon_dir\":\"/\"}"
+refused etcslash "axon_dir /etc/synapse/" "{\"axon_files\":$files,\"axon_dir\":\"/etc/synapse/\"}"
 
 if python3 - "$ROOT/playbook.yml" <<'PY'
 import sys, yaml
