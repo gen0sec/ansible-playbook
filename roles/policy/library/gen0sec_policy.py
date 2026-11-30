@@ -484,6 +484,12 @@ class Reconciler:
         for obj in stay:
             seg = segs(obj.get("tags"))
             rows.setdefault(obj.get("name"), []).append(("stored:%s" % obj["id"][:8], seg, seg))
+        gone = [o for o in unowned if self.unowned == "delete"]
+        if self.prune:
+            gone += [o for k, o in owned.items() if k not in p["firewall_rules"]]
+        gone_sets = {}  # name -> segment tag sets of the stored rows this run deletes
+        for obj in gone:
+            gone_sets.setdefault(obj.get("name"), set()).add(segs(obj.get("tags")))
         retagged = []
         for name, group in sorted(rows.items(), key=lambda kv: str(kv[0])):
             sets = {}
@@ -492,7 +498,8 @@ class Reconciler:
             if len(sets) > 1:
                 self.m.fail_json(msg="firewall_rules ruleset %r: every rule of one name needs the same segment tags, got %s"
                                  % (name, {", ".join(sorted(s)) or "none": sorted(k) for s, k in sets.items()}))
-            if len(group) > 1 and any(old is not None and old != seg for _, seg, old in group):
+            if (len(group) > 1 and any(old is not None and old != seg for _, seg, old in group)) \
+                    or any(old != next(iter(sets)) for old in gone_sets.get(name, ())):
                 retagged.append(name)
         self.retagged = retagged
 

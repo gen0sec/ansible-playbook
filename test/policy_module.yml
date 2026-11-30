@@ -663,3 +663,66 @@
           - cs_calls1.json['items']['ws-1'] | length == cs_calls0.json['items']['ws-1'] | length
           - cs_label is succeeded and cs_label is changed
         fail_msg: "{{ cs_rule | to_json }} / {{ cs_extra | to_json }} / {{ cs_label | to_json }}"
+
+    # --- a re-tag done as "delete a row, add a row" -------------------------------
+    - name: Swap - a ruleset of one row tagged dp-s1, and a ruleset of two rows
+      gen0sec_policy: >-
+        {{ rs_base | combine({'segment_tags': ['dp-s1', 'dp-s2'], 'firewall_rules': {
+             'dp-a': {'name': 'dpx', 'direction': 'ingress', 'action': 'allow', 'destination_ports': '6001', 'tags': ['dp-s1']},
+             'dp-x': {'name': 'dpy', 'direction': 'ingress', 'action': 'allow', 'destination_ports': '6011', 'tags': ['dp-s1']},
+             'dp-y': {'name': 'dpy', 'direction': 'ingress', 'action': 'allow', 'destination_ports': '6012', 'tags': ['dp-s1']}}}) }}
+      register: dp_create
+    - name: Swap - the writes so far
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: dp_calls0
+    - name: Swap - batch=never drops the row dp-a and adds dp-b with other segment tags
+      gen0sec_policy: >-
+        {{ rs_base | combine({'batch': 'never', 'prune': true, 'segment_tags': ['dp-s1', 'dp-s2'], 'firewall_rules': {
+             'dp-b': {'name': 'dpx', 'direction': 'ingress', 'action': 'allow', 'destination_ports': '6002', 'tags': ['dp-s2']},
+             'dp-x': {'name': 'dpy', 'direction': 'ingress', 'action': 'allow', 'destination_ports': '6011', 'tags': ['dp-s1']},
+             'dp-y': {'name': 'dpy', 'direction': 'ingress', 'action': 'allow', 'destination_ports': '6012', 'tags': ['dp-s1']}}}) }}
+      register: dp_swap
+      ignore_errors: true
+    - name: Swap - the writes after the refusal
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: dp_calls1
+    - name: Swap - batch=never drops the row dp-y of dpy, the tags of the rest are unchanged
+      gen0sec_policy: >-
+        {{ rs_base | combine({'batch': 'never', 'prune': true, 'segment_tags': ['dp-s1', 'dp-s2'], 'firewall_rules': {
+             'dp-a': {'name': 'dpx', 'direction': 'ingress', 'action': 'allow', 'destination_ports': '6001', 'tags': ['dp-s1']},
+             'dp-x': {'name': 'dpy', 'direction': 'ingress', 'action': 'allow', 'destination_ports': '6011', 'tags': ['dp-s1']}}}) }}
+      register: dp_drop
+    - name: Swap - a dashboard row of the ruleset dpz, tagged dp-s1
+      ansible.builtin.uri:
+        url: "{{ ws_path }}/firewall-rules"
+        method: POST
+        status_code: 201
+        headers: "{{ auth }}"
+        body_format: json
+        body: {name: dpz, direction: ingress, protocol: tcp, destination_ports: "6021", action: allow, tags: [dp-s1]}
+    - name: Swap - the writes before the unowned swap
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: dp_calls2
+    - name: Swap - batch=never with unowned=delete replaces the dashboard row by a row with other segment tags
+      gen0sec_policy: >-
+        {{ rs_base | combine({'batch': 'never', 'prune': true, 'unowned': 'delete', 'segment_tags': ['dp-s1', 'dp-s2'], 'firewall_rules': {
+             'dp-n': {'name': 'dpz', 'direction': 'ingress', 'action': 'allow', 'destination_ports': '6022', 'tags': ['dp-s2']}}}) }}
+      register: dp_unowned
+      ignore_errors: true
+    - name: Swap - the writes after the unowned refusal
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: dp_calls3
+    - name: "Check: swap - a delete plus an add that re-tags a ruleset is refused before any write, a delete that keeps the tags is not"
+      vars:
+        dp_new: "{{ dp_calls1.json['items']['ws-1'][dp_calls0.json['items']['ws-1'] | length :] }}"
+      ansible.builtin.assert:
+        that:
+          - dp_swap is failed
+          - "\"ruleset 'dpx'\" in dp_swap.msg"
+          - "'dpy' not in dp_swap.msg"
+          - dp_new | length == 0
+          - dp_drop is succeeded and dp_drop is changed
+          - dp_unowned is failed
+          - "\"ruleset 'dpz'\" in dp_unowned.msg"
+          - dp_calls3.json['items']['ws-1'] | length == dp_calls2.json['items']['ws-1'] | length
+        fail_msg: "{{ dp_swap | to_json }} / {{ dp_new | to_json }} / {{ dp_drop | to_json }} / {{ dp_unowned | to_json }}"

@@ -74,7 +74,8 @@ smart_firewall_rules:
 - Single calls cannot change the tags of every row of a ruleset at once, and the
   API refuses the intermediate state. In single-call mode (`batch: never`, or
   the fallback when the API has no batch endpoint) the role therefore refuses a
-  re-tag of a ruleset of more than one row. With `batch: never` the refusal also
+  re-tag of a ruleset of more than one row, and a swap of one row for another
+  with different segment tags (a row pruned or deleted as unowned, a row added). With `batch: never` the refusal also
   applies in check mode. With `auto` it cannot: check mode sends no batch, so it
   does not know whether the endpoint exists, and the refusal comes on the real run.
 - The report lists the agents that have selectors.
