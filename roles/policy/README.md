@@ -36,7 +36,7 @@ Start from `policies/example.yml.example`:
 
 - **Ownership:** the role manages rules tagged `ansible`. Firewall, smart firewall and WAF rules are matched by a `[ansible:<key>]` marker at the end of their description, access rules by type and value. An owned rule changed in the dashboard is put back on the next run.
 - **One change, one transaction:** all writes of a run go to the batch endpoint (`POST /management/v1/workspaces/<id>/batch`), which applies them in order, in one transaction, all or nothing. Agents receive the new policy as one configuration. Written one call at a time, every committed rule would reach the agents on its own, and an intermediate state (a drop before the allows it protects) could cut an agent off. More than 100 writes go in several batches, in order. HTTP 429 and 5xx are retried (a failed batch applied nothing); a network error is not, since the batch may have been applied. A delete of a rule that is already gone is dropped and the batch sent again.
-- **`batch`:** `auto` sends single calls when the API has no batch endpoint (an older self-hosted install), allow rules before deny rules; `always` fails instead; `never` always sends single calls.
+- **`batch`:** `auto` sends single calls when the API has no batch endpoint (an older self-hosted install); the queued order is kept, so allow rules still go before deny rules. `always` fails instead; `never` always sends single calls.
 - **Concurrency:** updates and deletes carry the object's version (`If-Match`), so a concurrent change fails instead of being overwritten.
 - **Dry run:** `--check --diff` lists what would be created, updated and deleted, and sends nothing.
 - **Report:** per policy file, the workspace's agents, the changes and the requests sent (`sent: {"batches": n, "single": n}`).
@@ -68,6 +68,15 @@ smart_firewall_rules:
   that is not a segment tag stays a label.
 - All firewall rules of one ruleset (the same `name`) must carry the same segment
   tags; the role refuses a file where they differ before it writes anything.
+- The check covers the final state of a ruleset: the rows already stored in the
+  workspace, the rows in the file and the segment tags the workspace already
+  has. A name that differs from a segment tag only in case is refused as a typo.
+- Single calls cannot change the tags of every row of a ruleset at once, and the
+  API refuses the intermediate state. In single-call mode (`batch: never`, or
+  the fallback when the API has no batch endpoint) the role therefore refuses a
+  re-tag of a ruleset of more than one row. With `batch: never` the refusal also
+  applies in check mode. With `auto` it cannot: check mode sends no batch, so it
+  does not know whether the endpoint exists, and the refusal comes on the real run.
 - The report lists the agents that have selectors.
 
 ## Usage
