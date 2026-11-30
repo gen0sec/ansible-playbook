@@ -21,6 +21,13 @@ description:
     configuration instead of one intermediate state per write. More than 100
     writes go in several batches, in the same order. Without the batch endpoint
     (HTTP 404/405) the writes are sent one by one, allow rules first.
+  - Segment tags (I(segment_tags)) route rules to the agents that carry the
+    same tag. Each listed tag is created as a segment tag, or switched to one,
+    before the rules that carry it, in the same batch. The module never switches
+    a segment tag off or deletes one; the API refuses both while a rule carries
+    the tag.
+  - A rule's own C(tags) are added to I(owner_tag) and I(extra_tags). Put a
+    segment tag there to send the rule only to that segment's agents.
   - Supports check mode and diff mode.
 options:
   api_key: {type: str, required: true, no_log: true, description: Management API key with read/write/delete on the managed types.}
@@ -29,12 +36,13 @@ options:
   workspace_id: {type: str, required: true}
   owner_tag: {type: str, default: ansible, description: Tag marking the rules this module owns.}
   extra_tags: {type: list, elements: str, default: [], description: More tags put on every owned rule.}
+  segment_tags: {type: list, elements: str, default: [], description: "Tags the workspace must have as segment tags (1 to 64 of a-z, 0-9, _ and -). Created, or switched to segment tags, before the rules; never switched off or deleted."}
   prune: {type: bool, default: true, description: Delete owned rules that are no longer in the desired policy.}
   unowned: {type: str, default: keep, choices: [keep, delete], description: "What to do with rules not carrying I(owner_tag) (dashboard or other tools): keep, or delete so the workspace holds only the desired policy. Applies to firewall, access and smart firewall rules. Unowned WAF rules are always kept: signal integrations write rules there too."}
-  firewall_rules: {type: dict, default: {}, description: "key -> rule (name, direction, action, ip_version, protocol, source, destination, source_ports, destination_ports, conn_state, tcp_flags, priority, enabled, description, expires_at)."}
-  access_rules: {type: dict, default: {}, description: "label -> rule (type, value, action, description, expires_at). Matched by type and value; the label is only for you."}
-  smart_firewall_rules: {type: dict, default: {}, description: "key -> rule (name, expression, action, enabled, order, description, expires_at)."}
-  waf_rules: {type: dict, default: {}, description: "key -> custom WAF rule (name, expression, action, enabled, order, description, expires_at). Evaluated by agents in proxy mode; order lower runs first, managed WAF rules run at 100."}
+  firewall_rules: {type: dict, default: {}, description: "key -> rule (name, direction, action, ip_version, protocol, source, destination, source_ports, destination_ports, conn_state, tcp_flags, priority, enabled, description, expires_at, tags). All rules of one ruleset (same name) need the same segment tags."}
+  access_rules: {type: dict, default: {}, description: "label -> rule (type, value, action, description, expires_at, tags). Matched by type and value; the label is only for you."}
+  smart_firewall_rules: {type: dict, default: {}, description: "key -> rule (name, expression, action, enabled, order, description, expires_at, tags)."}
+  waf_rules: {type: dict, default: {}, description: "key -> custom WAF rule (name, expression, action, enabled, order, description, expires_at, tags). Evaluated by agents in proxy mode; order lower runs first, managed WAF rules run at 100."}
   managed_ids: {type: dict, description: "Omit to leave IDS classes alone. Keys: default_tier (alert|block|null), tiers (class -> tier), disabled (list of classes)."}
   managed_smart_firewall: {type: dict, description: "Omit to leave managed smart firewall rules alone. Keys: enabled (bool), excluded (list of rule ids)."}
   batch: {type: str, default: auto, choices: [auto, always, never], description: "auto: one batch, single calls if the API has no batch endpoint; always: fail without it; never: single calls."}
@@ -44,7 +52,7 @@ options:
 RETURN = r"""
 requests: {description: "How the writes were sent: number of batches and of single calls.", type: dict}
 actions: {description: What was (or in check mode would be) created, updated and deleted, per collection., type: dict}
-agents: {description: The workspace's agents (hostname, online, version, mode)., type: list}
+agents: {description: "The workspace's agents (hostname, online, version, mode, tags).", type: list}
 ids_classes: {description: "threat class -> alert, block or off, after the run.", type: dict}
 """
 
@@ -92,6 +100,8 @@ WAF_FIELDS = ["name", "expression", "action", "enabled", "order", "description",
 WAF_DEFAULTS = {"enabled": True}
 # Left out, these keep the server's value (a new rule goes last).
 KEEP_IF_OMITTED = {"priority", "order"}
+# A segment tag's name, as the API and the agents' selectors accept it.
+SEGMENT_NAME = re.compile(r"^[a-z0-9_-]{1,64}$")
 
 
 class ApiError(Exception):
@@ -212,31 +222,61 @@ class Reconciler:
             self.diff["after"][label] = after
 
     # --- writes ---------------------------------------------------------------------
-    def write(self, method, path, body=None, current=None, missing_ok=False):
-        """Queue one write. path is relative to the workspace (collection or item)."""
+    def write(self, method, path, body=None, current=None, missing_ok=False, group=None):
+        """Queue one write. path is relative to the workspace (collection or
+        item). Writes of one group (the rows of one firewall ruleset) always go
+        in the same batch: the API refuses a commit that leaves a ruleset's rows
+        with different segment tags."""
         if self.check:
             return
         self.ops.append({"method": method, "path": path.lstrip("/"), "body": body,
                          "if_match": if_match(current)["If-Match"] if current is not None else None,
-                         "missing_ok": missing_ok})
+                         "missing_ok": missing_ok, "group": group})
 
     def flush(self):
         ops, self.ops = self.ops, []
         if not ops:
             return
         if self.batch_mode != "never":
-            for start in range(0, len(ops), BATCH_MAX):
-                chunk = ops[start:start + BATCH_MAX]
+            chunks = self.chunks(ops)
+            for n, chunk in enumerate(chunks):
                 if not self.send_batch(chunk):
                     if self.batch_mode == "always":
                         raise ApiError(404, "the API has no batch endpoint (batch=always)")
                     # Older API: the rest one by one (none of this chunk was applied).
-                    ops = ops[start:]
+                    ops = [o for c in chunks[n:] for o in c]
                     break
             else:
                 return
         for op in ops:
             self.send_single(op)
+
+    @staticmethod
+    def chunks(ops):
+        """Split ops into batches of at most BATCH_MAX without splitting a
+        group. A group goes in the batch its first write would go in; the
+        writes keep their order within a batch."""
+        size = {}
+        for o in ops:
+            if o.get("group") is not None:
+                size[o["group"]] = size.get(o["group"], 0) + 1
+        chunks, fill, home = [[]], 0, {}
+        for o in ops:
+            g = o.get("group")
+            if g is not None and g in home:
+                chunks[home[g]].append(o)
+                continue
+            need = size[g] if g is not None else 1
+            if need > BATCH_MAX:
+                raise ApiError(422, "%s: %d writes, more than one batch (%d) can hold" % (g, need, BATCH_MAX))
+            if fill + need > BATCH_MAX:
+                chunks.append([])
+                fill = 0
+            fill += need
+            if g is not None:
+                home[g] = len(chunks) - 1
+            chunks[-1].append(o)
+        return [c for c in chunks if c]
 
     def send_batch(self, ops):
         """Send ops as one batch. False when the API has no batch endpoint."""
@@ -305,22 +345,23 @@ class Reconciler:
             # them (ip_version) in the body although it documents a default.
             for f, v in defaults.items():
                 want.setdefault(f, v)
-            want["tags"] = self.tags
+            want["tags"] = sorted(set(self.tags) | set(spec.get("tags") or []))
             if coll != "access_rules":
                 desc = (want.get("description") or "").strip()
                 want["description"] = (desc + " " if desc else "") + "[ansible:%s]" % key
             cur = owned.pop(key, None)
             body = body_of(want, fields)
+            group = "ruleset %r" % want.get("name") if coll == "firewall_rules" else None
             if cur is None:
                 self.note(coll, "created", key, after=body)
-                self.write("POST", path, body)
+                self.write("POST", path, body, group=group)
             else:
                 changed = differs(want, cur, fields, defaults)
                 if changed:
                     self.note(coll, "updated", key,
                               before={f: cur.get(f) for f in changed},
                               after={f: want.get(f, defaults.get(f)) for f in changed})
-                    self.write("PUT", "%s/%s" % (path, cur["id"]), body, cur)
+                    self.write("PUT", "%s/%s" % (path, cur["id"]), body, cur, group=group)
 
         if self.unowned == "delete" and not keep_unowned:
             for cur in sorted(unowned, key=lambda o: (not open_first(o)[0], o.get("name") or o.get("value") or "", o["id"])):
@@ -364,8 +405,28 @@ class Reconciler:
                 self.note(coll, "updated", key, before=before, after=want)
                 self.write("PUT", item, body, entry)
 
+    def segment_tags(self, names):
+        """Every name an active segment tag of the workspace, before any rule
+        that carries it: created, or switched on. Never switched off."""
+        if not names:
+            return
+        have = {t.get("name"): t for t in self.c.list(self.ws + "/tags")}
+        for name in sorted(set(names)):
+            cur = have.get(name)
+            if cur is None:
+                self.note("segment_tags", "created", name, after={"segment": True})
+                self.write("POST", "/tags", {"name": name, "segment": True})
+            elif not cur.get("segment"):
+                body = {"name": name, "segment": True}
+                for f in ("color", "description"):
+                    if cur.get(f):
+                        body[f] = cur[f]
+                self.note("segment_tags", "updated", name, before={"segment": False}, after={"segment": True})
+                self.write("PUT", "/tags/%s" % cur["id"], body, cur)
+
     def run(self):
         p = self.m.params
+        self.segment_tags(p["segment_tags"])
         if p.get("managed_ids") is not None:
             cfg = p["managed_ids"]
             tiers = cfg.get("tiers") or {}
@@ -405,7 +466,7 @@ class Reconciler:
         self.flush()
 
     def report(self):
-        agents = [{k: a.get(k) for k in ("hostname", "online", "version", "mode")}
+        agents = [{k: a.get(k) for k in ("hostname", "online", "version", "mode", "tags")}
                   for a in self.c.list(self.ws + "/agents")]
         ids = {}
         if not self.check:
@@ -423,6 +484,7 @@ def main():
             workspace_id=dict(type="str", required=True),
             owner_tag=dict(type="str", default="ansible"),
             extra_tags=dict(type="list", elements="str", default=[]),
+            segment_tags=dict(type="list", elements="str", default=[]),
             prune=dict(type="bool", default=True),
             unowned=dict(type="str", default="keep", choices=["keep", "delete"]),
             firewall_rules=dict(type="dict", default={}),
@@ -441,6 +503,25 @@ def main():
         for key in p[coll]:
             if not re.match(r"^[A-Za-z0-9_.-]+$", key):
                 module.fail_json(msg="%s key %r: use letters, digits, '_', '.', '-'" % (coll, key))
+    bad = [t for t in p["segment_tags"] if not SEGMENT_NAME.match(t)]
+    if bad:
+        module.fail_json(msg="segment_tags %s: a segment tag is 1 to 64 of a-z, 0-9, _ and -" % bad)
+    segments = set(p["segment_tags"])
+    for coll in ("firewall_rules", "access_rules", "smart_firewall_rules", "waf_rules"):
+        for key, spec in p[coll].items():
+            tags = spec.get("tags") if isinstance(spec, dict) else None
+            if tags is not None and (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)):
+                module.fail_json(msg="%s %r: tags must be a list of names" % (coll, key))
+    # The API refuses a ruleset (firewall rules of one name) whose rows carry
+    # different segment tags, and with it the whole batch: say which, first.
+    rulesets = {}
+    for key, spec in p["firewall_rules"].items():
+        seg = tuple(sorted(segments & set(spec.get("tags") or [])))
+        rulesets.setdefault(spec.get("name"), {}).setdefault(seg, []).append(key)
+    for name, sets in sorted(rulesets.items(), key=lambda kv: str(kv[0])):
+        if len(sets) > 1:
+            module.fail_json(msg="firewall_rules ruleset %r: every rule of one name needs the same segment tags, got %s"
+                             % (name, {", ".join(s) or "none": sorted(k) for s, k in sets.items()}))
     try:
         client = Client(p["endpoint"], p["api_key"], p["timeout"], p["user_agent"])
         r = Reconciler(module, client)

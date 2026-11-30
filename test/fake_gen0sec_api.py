@@ -27,6 +27,7 @@ DEFAULTS = {
     "smart-firewall-rules": {"enabled": True},
     "waf-rules": {"enabled": True},
     "access-rules": {},
+    "tags": {"segment": False},
 }
 WRITABLE = {
     "firewall-rules": ["name", "direction", "action", "ip_version", "protocol", "source", "destination",
@@ -35,7 +36,9 @@ WRITABLE = {
     "access-rules": ["type", "value", "action", "description", "expires_at", "tags"],
     "smart-firewall-rules": ["name", "expression", "action", "enabled", "order", "description", "expires_at", "tags"],
     "waf-rules": ["name", "expression", "action", "enabled", "order", "description", "expires_at", "tags"],
+    "tags": ["name", "color", "description", "segment"],
 }
+SEGMENT_NAME = re.compile(r"^[a-z0-9_-]{1,64}$")
 ORDER_FIELD = {"firewall-rules": "priority", "smart-firewall-rules": "order", "waf-rules": "order"}
 
 
@@ -50,6 +53,19 @@ def new_workspace(agent):
         sfw[i] = {"id": i, "managed_rule_id": i, "name": n, "enabled": False, "version": 0}
     return {"store": {k: {} for k in WRITABLE}, "ids": ids, "sfw": sfw, "calls": [],
             "agents": [{"id": "a-" + agent, "hostname": agent, "online": True, "version": "0.8.9", "mode": "agent"}]}
+
+
+def ruleset_mismatch(ws):
+    """The name of a firewall ruleset whose rows carry different sets of
+    segment tags, as the API refuses at commit; None when there is none."""
+    seg = {t["name"] for t in ws["store"]["tags"].values() if t.get("segment")}
+    sets = {}
+    for r in ws["store"]["firewall-rules"].values():
+        sets.setdefault(r.get("name"), set()).add(frozenset(seg & set(r.get("tags") or [])))
+    for name, s in sorted(sets.items(), key=lambda kv: str(kv[0])):
+        if len(s) > 1:
+            return name
+    return None
 
 
 KEYS = {}        # API key -> workspace ids
@@ -90,7 +106,8 @@ class H(BaseHTTPRequestHandler):
         if hasattr(self, "_body"):
             return self._body
         n = int(self.headers.get("Content-Length") or 0)
-        return json.loads(self.rfile.read(n)) if n else {}
+        self._body = json.loads(self.rfile.read(n)) if n else {}
+        return self._body
 
     def version_ok(self, obj):
         want = self.headers.get("If-Match")
@@ -176,6 +193,10 @@ class H(BaseHTTPRequestHandler):
             store, fields = STORE[coll], WRITABLE[coll]
             if method == "GET" and not item:
                 return self.paged(list(store.values()), q)
+            if coll == "tags" and method in ("POST", "PUT"):
+                b = self.body()
+                if b.get("segment") and not SEGMENT_NAME.match(b.get("name") or ""):
+                    return self.problem(422, "a segment tag name is 1 to 64 of a-z, 0-9, _ and -")
             if method == "POST":
                 b = self.body()
                 obj = {"id": str(uuid.uuid4()), "version": 1}
@@ -233,6 +254,11 @@ class H(BaseHTTPRequestHandler):
                 break
             results.append({"status": got["code"], "body": got.get("body")})
         self.path, self.headers = outer_path, outer_headers
+        if not failure:
+            bad = ruleset_mismatch(WORKSPACES[ws_id])
+            if bad:
+                failure = (len(ops) - 1, {"method": "COMMIT", "path": "firewall-rules"},
+                           {"code": 409, "body": {"detail": "ruleset %r: its rows carry different segment tags" % bad}})
         if failure:
             i, o, got = failure
             calls = WORKSPACES[ws_id]["calls"]

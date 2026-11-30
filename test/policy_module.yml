@@ -272,3 +272,173 @@
     - name: "Check: two access rules for the same address are refused"
       ansible.builtin.assert:
         that: dup is failed and 'same rule' in dup.msg
+
+    # --- segment tags -------------------------------------------------------------
+    - name: Segment tags - a label tag the workspace already has
+      ansible.builtin.uri:
+        url: "{{ ws_path }}/tags"
+        method: POST
+        headers: "{{ auth }}"
+        body_format: json
+        body: {name: edge, color: "#112233"}
+        status_code: 201
+    - name: Segment tags - the writes so far
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: seg_calls0
+    - name: Segment tags - the policy
+      ansible.builtin.set_fact:
+        seg_policy: >-
+          {{ base | combine({'managed_ids': None, 'managed_smart_firewall': None, 'firewall_rules': {}, 'access_rules': {},
+               'segment_tags': ['wan-edge', 'edge'],
+               'smart_firewall_rules': {'wan_db': {'name': 'Databases on the WAN', 'expression': 'tcp.dst_port == 3306',
+                                                   'action': 'block', 'order': 60, 'tags': ['wan-edge']}}}) }}
+    - name: Segment tags - dry run
+      gen0sec_policy: "{{ seg_policy }}"
+      check_mode: true
+      register: seg_dry
+    - name: "Check: segment tags - dry run"
+      ansible.builtin.assert:
+        that:
+          - seg_dry is changed
+          - seg_dry.actions.segment_tags.created == ['wan-edge']
+          - seg_dry.actions.segment_tags.updated == ['edge']
+          - seg_dry.actions.smart_firewall_rules.created == ['wan_db']
+        fail_msg: "{{ seg_dry.actions | to_json }}"
+
+    - name: Segment tags - apply
+      gen0sec_policy: "{{ seg_policy }}"
+      register: seg
+    - name: Segment tags - read the tags, the rules and the writes
+      ansible.builtin.uri: {url: "{{ item }}", headers: "{{ auth }}"}
+      loop: ["{{ ws_path }}/tags?all=1", "{{ ws_path }}/smart-firewall-rules?all=1", "{{ api }}/_calls"]
+      register: seg_read
+    - name: "Check: segment tags - apply"
+      vars:
+        ws_tags: "{{ seg_read.results[0].json['items'] }}"
+        rule: "{{ seg_read.results[1].json['items'] | selectattr('name', 'eq', 'Databases on the WAN') | first }}"
+        writes: "{{ seg_read.results[2].json['items']['ws-1'][seg_calls0.json['items']['ws-1'] | length :] }}"
+      ansible.builtin.assert:
+        that:
+          - (ws_tags | selectattr('name', 'eq', 'wan-edge') | first).segment
+          - (ws_tags | selectattr('name', 'eq', 'edge') | first).segment
+          # Switched on, the tag keeps its color.
+          - (ws_tags | selectattr('name', 'eq', 'edge') | first).color == '#112233'
+          # The rule's own tag joins the owner and workspace tags.
+          - rule.tags | sort == ['ansible', 'firewall-sensor', 'wan-edge']
+          # One batch: the tags before the rule that carries one.
+          - writes[0] is match('BATCH')
+          - writes[1:3] | sort == ['POST tags', 'PUT tags']
+          - writes[3] is match('POST smart-firewall-rules')
+        fail_msg: "{{ writes | to_json }}"
+
+    - name: Segment tags - a second run
+      gen0sec_policy: "{{ seg_policy }}"
+      register: seg_again
+    - name: "Check: segment tags - a second run changes nothing"
+      ansible.builtin.assert:
+        that: seg_again is not changed
+        fail_msg: "{{ seg_again.actions | to_json }}"
+
+    - name: Segment tags - dropped from the policy, and from the rule (the arguments)
+      ansible.builtin.set_fact:
+        seg_args_1: >-
+          {{ base | combine({'managed_ids': None, 'managed_smart_firewall': None, 'firewall_rules': {}, 'access_rules': {},
+               'smart_firewall_rules': {'wan_db': {'name': 'Databases on the WAN', 'expression': 'tcp.dst_port == 3306',
+                                                   'action': 'block', 'order': 60}}}) }}
+    - name: Segment tags - dropped from the policy, and from the rule
+      gen0sec_policy: "{{ seg_args_1 }}"
+      register: seg_dropped
+    - name: Segment tags - read the tags again
+      ansible.builtin.uri: {url: "{{ ws_path }}/tags?all=1", headers: "{{ auth }}"}
+      register: seg_tags_after
+    - name: "Check: segment tags - a tag left out is never switched off"
+      ansible.builtin.assert:
+        that:
+          - "'segment_tags' not in seg_dropped.actions"
+          - seg_dropped.actions.smart_firewall_rules.updated == ['wan_db']
+          - (seg_tags_after.json['items'] | selectattr('name', 'eq', 'wan-edge') | first).segment
+        fail_msg: "{{ seg_dropped.actions | to_json }}"
+
+    - name: Segment tags - a name that cannot be one
+      gen0sec_policy: "{{ base | combine({'segment_tags': ['WAN Edge']}) }}"
+      register: seg_bad_name
+      ignore_errors: true
+    - name: Segment tags - a ruleset whose rules carry different segment tags (the arguments)
+      ansible.builtin.set_fact:
+        seg_args_2: >-
+          {{ base | combine({'segment_tags': ['wan-edge'],
+               'firewall_rules': {'a': {'name': 'web', 'direction': 'ingress', 'action': 'allow', 'tags': ['wan-edge']},
+                                  'b': {'name': 'web', 'direction': 'ingress', 'action': 'allow'}}}) }}
+    - name: Segment tags - a ruleset whose rules carry different segment tags
+      gen0sec_policy: "{{ seg_args_2 }}"
+      register: seg_bad_ruleset
+      ignore_errors: true
+    - name: Segment tags - tags that are not a list (the arguments)
+      ansible.builtin.set_fact:
+        seg_args_3: >-
+          {{ base | combine({'smart_firewall_rules': {'x': {'name': 'x', 'expression': 'tcp.dst_port == 1',
+                                                           'action': 'log', 'tags': 'wan-edge'}}}) }}
+    - name: Segment tags - tags that are not a list
+      gen0sec_policy: "{{ seg_args_3 }}"
+      register: seg_bad_list
+      ignore_errors: true
+    - name: "Check: segment tags - refused before anything is written"
+      ansible.builtin.assert:
+        that:
+          - seg_bad_name is failed and 'segment tag is 1 to 64' in seg_bad_name.msg
+          - seg_bad_ruleset is failed and "ruleset 'web'" in seg_bad_ruleset.msg
+          - seg_bad_list is failed and 'tags must be a list' in seg_bad_list.msg
+
+    # --- many rows of tagged rulesets: batches are cut between rulesets -----------
+    - name: Big rulesets - three rulesets of 40 rules each, untagged
+      ansible.builtin.set_fact:
+        big_rules: >-
+          {{ big_rules | default({}) | combine({item.0 ~ '_' ~ item.1: {'name': item.0, 'direction': 'ingress',
+               'protocol': 'tcp', 'destination_ports': (2000 + item.1) | string, 'action': 'allow',
+               'priority': 1000 + big_i}}) }}
+      loop: "{{ ['rs-a', 'rs-b', 'rs-c'] | product(range(40)) | list }}"
+      loop_control: {index_var: big_i, label: "{{ item.0 }}_{{ item.1 }}"}
+    - name: Big rulesets - the policies
+      ansible.builtin.set_fact:
+        big_base: >-
+          {{ base | combine({'managed_ids': None, 'managed_smart_firewall': None, 'access_rules': {},
+               'smart_firewall_rules': {}}) }}
+        big_tagged: >-
+          {{ dict(big_rules.keys() | list | zip(big_rules.values() | list
+               | map('combine', {'tags': ['big-seg']}))) }}
+        big_one_ruleset: >-
+          {{ dict(big_rules.keys() | list | zip(big_rules.values() | list
+               | map('combine', {'name': 'rs-all', 'tags': ['big-seg']}))) }}
+    - name: Big rulesets - create them
+      gen0sec_policy: "{{ big_base | combine({'firewall_rules': big_rules}) }}"
+      register: big_create
+    - name: Big rulesets - the writes so far
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: big_calls0
+    - name: Big rulesets - tag every row of all three (120 updates and a tag)
+      gen0sec_policy: "{{ big_base | combine({'segment_tags': ['big-seg'], 'firewall_rules': big_tagged}) }}"
+      register: big_tag
+    - name: Big rulesets - the writes of the tagging
+      ansible.builtin.uri: {url: "{{ api }}/_calls", headers: "{{ auth }}"}
+      register: big_calls1
+    - name: "Check: big rulesets - tagged in batches that never split a ruleset"
+      vars:
+        writes: "{{ big_calls1.json['items']['ws-1'][big_calls0.json['items']['ws-1'] | length :] }}"
+      ansible.builtin.assert:
+        that:
+          - big_create is changed and big_create.requests.batches == 2
+          - big_tag is changed
+          - big_tag.actions.firewall_rules.updated | length == 120
+          # 121 writes in two batches (the tag and two rulesets, then the third).
+          - big_tag.requests.batches == 2
+          - writes | select('match', 'BATCH rolled back') | list | length == 0
+        fail_msg: "{{ big_tag.requests | default('') | to_json }} {{ writes | default([]) | select('match', 'BATCH') | list | to_json }}"
+
+    - name: Big rulesets - one ruleset of more than 100 rows cannot be written whole
+      gen0sec_policy: "{{ big_base | combine({'segment_tags': ['big-seg'], 'firewall_rules': big_one_ruleset}) }}"
+      register: big_one
+      ignore_errors: true
+    - name: "Check: big rulesets - a ruleset over one batch is refused"
+      ansible.builtin.assert:
+        that: big_one is failed and 'more than one batch' in big_one.msg
+        fail_msg: "{{ big_one.msg | default('') }}"
