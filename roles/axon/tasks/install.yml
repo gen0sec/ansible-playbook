@@ -1,0 +1,55 @@
+---
+- name: Check the axon variables
+  ansible.builtin.assert:
+    that:
+      - axon_files is not string
+      - axon_dir is match('^/.+')
+      - axon_dir not in ['/', '/etc', '/etc/synapse']
+      - axon_files | map('basename') | unique | length == axon_files | length
+      - axon_files | map('basename') | select('match', '.*\.lua$') | list | length == axon_files | length
+    fail_msg: >-
+      axon_files must be a list of .lua files with distinct file names, and
+      axon_dir an absolute directory of its own (not /, /etc or /etc/synapse).
+    quiet: true
+
+- name: Create the axon snippet directory
+  ansible.builtin.file:
+    path: "{{ axon_dir }}"
+    state: directory
+    owner: "{{ axon_owner }}"
+    group: "{{ axon_group }}"
+    mode: "0755"
+
+# Whoever can write these runs code inside the agent: the owner only.
+- name: Install the axon snippet files
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ axon_dir }}/{{ item | basename }}"
+    owner: "{{ axon_owner }}"
+    group: "{{ axon_group }}"
+    mode: "0644"
+  loop: "{{ axon_files }}"
+  loop_control:
+    label: "{{ item | basename }}"
+  notify: Reload synapse for its axon snippets
+
+- name: Find axon snippet files that are no longer listed
+  ansible.builtin.find:
+    paths: "{{ axon_dir }}"
+    patterns: "*.lua"
+    file_type: file
+  register: axon_found
+  when: axon_prune | bool
+
+- name: Remove axon snippet files that are no longer listed
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ axon_found.files | map(attribute='path')
+       | reject('in', axon_files | map('basename') | map('regex_replace', '^', axon_dir ~ '/') | list)
+       | list }}
+  loop_control:
+    label: "{{ item | basename }}"
+  when: axon_prune | bool
+  notify: Reload synapse for its axon snippets

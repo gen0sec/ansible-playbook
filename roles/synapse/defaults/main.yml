@@ -84,8 +84,8 @@ redis_enabled: true   # Set to false to disable Redis installation  # noqa: var-
 # synapse_config_ml_penalty_enabled: true                # -ml package
 
 # Axon Lua snippets (written to snippet:, as given; needs a build with the
-# axon feature). The Lua files are not this role's: put them on the host
-# before this role runs, since its config check loads them.
+# axon feature). The axon role installs the Lua files (axon_files) before this
+# role runs, since its config check loads them; see roles/axon/README.md.
 # synapse_config_snippet:
 #   enabled: true
 #   shared_dicts: [{ name: seen, entries: 100000 }]

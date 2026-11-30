@@ -20,6 +20,9 @@
     # See roles/synapse/defaults/main.yml for all available options
 
   roles:
+    # Lua snippet files for synapse_config_snippet. Before the synapse role:
+    # its config check loads them. Does nothing while axon_files is empty.
+    - axon
     - synapse
     - role: fail2ban
       when: fail2ban_enabled | bool

@@ -227,7 +227,7 @@ daemon:
 {% if synapse_config_snippet | default({}) %}
 # Axon Lua snippets (flow_by_axon / access_by_axon), from
 # synapse_config_snippet as given. The Lua files a `file:` or `files:` names
-# are not this role's: ship them before this role runs, because the
+# come from the axon role (axon_files), which runs before this one: the
 # `synapse --check-config` that guards this file loads them.
 snippet:
   {{ synapse_config_snippet | to_nice_yaml(indent=2, sort_keys=false) | indent(2) | trim }}
