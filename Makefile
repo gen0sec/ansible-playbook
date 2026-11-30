@@ -38,6 +38,7 @@ test: ## Run the tests that need no synapse binary
 	bash test/verify_key.sh
 	bash test/apt_refresh.sh
 	bash test/policy.sh
+	bash test/axon_role.sh
 
 DISTRO ?= ubuntu
 MODE ?= agent

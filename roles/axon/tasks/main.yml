@@ -1,0 +1,6 @@
+---
+# meta: end_role needs ansible-core 2.18; include the tasks instead, so the
+# role also runs on 2.14 (Oracle Linux 9).
+- name: Install the axon snippet files, or prune the last ones away
+  ansible.builtin.include_tasks: install.yml
+  when: axon_files | length > 0 or axon_prune | bool

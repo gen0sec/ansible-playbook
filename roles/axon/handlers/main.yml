@@ -1,0 +1,14 @@
+---
+# Synapse re-reads the snippet files on a reload (SIGHUP) and keeps its shared
+# dictionaries, so counters survive a changed file. A config.yaml change
+# restarts the agent through the synapse role's own handler.
+- name: Reload synapse for its axon snippets
+  ansible.builtin.systemd:
+    # Set by the synapse role; worked out the same way when it did not run.
+    name: >-
+      {{ synapse_package | default('synapse-' ~ (synapse_config_mode | default('agent'))
+         ~ ('-ml' if synapse_ml | default(false) | bool else '')) }}
+    state: reloaded
+  when:
+    - axon_manage_service | bool
+    - synapse_service_state | default('started') == 'started'

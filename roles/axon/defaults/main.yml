@@ -1,0 +1,28 @@
+---
+# Default variables for the axon role: it puts Lua snippet files on the host
+# for the agent's snippet: section (synapse_config_snippet in the synapse
+# role). It runs before the synapse role, whose `synapse --check-config`
+# loads every file the section names.
+
+# Lua files on the control machine. An absolute path, or one relative to the
+# playbook's directory (or its files/ directory). Each is installed under
+# axon_dir with its own file name. Empty: the role does nothing, unless
+# axon_prune is true: then it removes every *.lua file in axon_dir.
+axon_files: []
+
+# Where the files go on the host. synapse_config_snippet names them there,
+# e.g. /etc/synapse/axon/00_common.lua.
+axon_dir: /etc/synapse/axon
+
+# Owner of the directory and the files. Synapse refuses a snippet file that is
+# world-writable or owned by another user than the one it runs as
+# (synapse_config_daemon_user, root by default).
+axon_owner: root
+axon_group: root
+
+# true removes the *.lua files in axon_dir that axon_files does not list (a
+# renamed or dropped snippet). Nothing else in the directory is touched.
+axon_prune: false
+
+# false skips the reload (used by test/axon_role.sh).
+axon_manage_service: true

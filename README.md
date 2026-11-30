@@ -18,6 +18,7 @@ file, so both the packages and the metadata are signature-checked.
 - `playbook.yml`: the main playbook.
 - `roles/synapse/`: repository setup, package install, host preparation and `config.yaml` rendering.
 - `roles/fail2ban/`: optional Fail2Ban integration with the Gen0Sec API.
+- `roles/axon/`: Lua snippet files for the agent's axon snippets (`axon_files`), installed before the synapse role; see [its README](roles/axon/README.md).
 - `policy.yml`, `roles/policy/`: workspace policies (IDS classes, firewall, access, smart firewall and WAF rules) through the management API; see [Workspace policies](#workspace-policies).
 - `policies/example.yml.example`: a starting point for a policy file.
 - `group_vars/all_example.yml`, `hosts.example`: starting points for your variables and inventory.
@@ -89,6 +90,7 @@ Settable through group_vars, the inventory or `-e`:
 - `synapse_apt_url`, `synapse_rpm_url`, `synapse_apt_suite`, `synapse_apt_component`, `synapse_apt_keyring`, `synapse_keyserver_url`, `synapse_repo_key_fingerprint`: repository location and signing key; the defaults point at the Gen0Sec repositories. The key is fetched and its fingerprint is checked before it is trusted.
 - `gen0sec_api_key`: Gen0Sec API key, used by Synapse and Fail2Ban (optional).
 - `synapse_config_*`: map to `config.yaml` settings; see `roles/synapse/defaults/main.yml` and `roles/synapse/templates/config.yaml.j2`.
+- `axon_files`: Lua snippet files to install for `synapse_config_snippet` (default `[]`, nothing installed); `axon_dir`, `axon_prune` and the rest in [the axon role's README](roles/axon/README.md).
 
 ## Workspace policies
 

@@ -87,6 +87,16 @@ redis_enabled: true   # Set to false to disable Redis installation  # noqa: var-
 # synapse_config_ml_jepa_embedder_enabled: true          # -ml package
 # synapse_config_ml_penalty_enabled: true                # -ml package
 
+# Axon Lua snippets (written to snippet:, as given; needs a build with the
+# axon feature). The axon role installs the Lua files (axon_files) before this
+# role runs, since its config check loads them; see roles/axon/README.md.
+# synapse_config_snippet:
+#   enabled: true
+#   shared_dicts: [{ name: seen, entries: 100000 }]
+#   flow_by_axon:
+#     files: [/etc/synapse/axon/00_common.lua, /etc/synapse/axon/10_scan.lua]
+#     allow_block: false
+
 # Redis configuration (written to proxy.redis; proxy mode only)
 # synapse_config_redis_url: "redis://127.0.0.1/0"  # default "" when redis_enabled is false
 # synapse_config_redis_prefix: "g0s:synapse"
