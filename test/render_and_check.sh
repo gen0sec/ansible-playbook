@@ -2,10 +2,10 @@
 # Render roles/synapse/templates/config.yaml.j2 for several variable
 # sets and validate each result with `synapse --check-config`.
 #
-# --check-config is not in a released synapse binary. Without one the binary
-# step is skipped, visibly: each variant prints a SKIP line and the run ends
-# with a count, while the render and the line checks below still run. To run the
-# full check, point it at a build that has the flag:
+# Synapse 0.8.9 and later have --check-config. Without a synapse binary the
+# binary step is skipped, visibly: each variant prints a SKIP line and the run
+# ends with a count, while the render and the line checks below still run. CI
+# has no binary. To run the full check, point it at a release binary:
 #
 #   SYNAPSE_BIN=/path/to/synapse test/render_and_check.sh
 #
@@ -67,7 +67,7 @@ VARIANTS=(
   'agent_fingerprint_log_file|{"synapse_config_mode":"agent","synapse_config_logging_fingerprint_log_file":"/var/log/synapse/fp.log"}'
   'proxy_api_key|{"synapse_config_mode":"proxy","synapse_config_platform_api_key":"test-key"}'
   'proxy_acme|{"synapse_config_mode":"proxy","synapse_config_acme_enabled":true,"synapse_config_acme_email":"admin@example.com"}'
-  'agent_interfaces|{"synapse_config_mode":"agent","synapse_config_network_interfaces":{"wan":{"match":{"name":"eth1"},"features":["firewall","ids","smart_firewall","fingerprint"],"require_native":true},"lan":{"match":{"pattern":"enp3s*"},"features":["firewall"]}}}|^  interfaces:$|^  iface:'
+  'agent_interfaces|{"synapse_config_mode":"agent","synapse_config_network_interfaces":{"wan":{"match":{"name":"eth1"},"features":["firewall","ids","smart_firewall","fingerprint"],"require_native":true},"lan":{"match":{"pattern":"enp3s*"},"features":["firewall"]}},"synapse_config_ids_enabled":true,"synapse_config_firewall_amygdala_enabled":true}|^  interfaces:$|^  iface:'
   'agent_sensor|{"synapse_config_mode":"agent","synapse_config_network_interfaces":{"p0":{"match":{"name":"eth1"},"features":["firewall","ids"]}},"synapse_config_capture_enabled":true,"synapse_config_capture_mode":"xdp","synapse_config_firewall_enabled":true,"synapse_config_firewall_mode":"xdp","synapse_config_firewall_amygdala_enabled":true,"synapse_config_ids_enabled":true,"synapse_config_ids_capture_mode":"xdp","synapse_config_ids_rule_paths":["/etc/synapse/rules/*.rules"],"synapse_config_ids_enforce_block":true,"synapse_config_ids_snaplen":2048,"synapse_config_ids_address_vars":{"HOME_NET":"[10.0.0.0/8]","EXTERNAL_NET":"!$HOME_NET"},"synapse_config_ml_fingerprint_classifier_enabled":true,"synapse_config_ml_traffic_classifier_enabled":true}|^  enforce_block: true$'
   'agent_ids_off|{"synapse_config_mode":"agent","synapse_config_ids_enabled":false}|^  enabled: false$|^firewall:'
   'agent_snippet|{"synapse_config_mode":"agent","synapse_config_snippet":{"enabled":true,"shared_dicts":[{"name":"seen","entries":1000}],"flow_by_axon":{"block":"local n = axon.shared.seen\nreturn nil\n","allow_block":false}}}|^    allow_block: false$'
