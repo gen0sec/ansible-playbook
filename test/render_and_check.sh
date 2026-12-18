@@ -75,6 +75,10 @@ VARIANTS=(
   'agent_tags|{"synapse_config_mode":"agent","synapse_config_tags":["wan-edge","site-*"],"synapse_config_exclude_tags":["lab"]}|^exclude_tags: \["lab"\]$'
   'agent_tags_max|{"synapse_config_mode":"agent","synapse_config_tags":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa*"]}|^tags: \["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\*"\]$'
   'agent_no_tags|{"synapse_config_mode":"agent"}||^(tags|exclude_tags):'
+  'proxy_listeners|{"synapse_config_mode":"proxy","synapse_config_proxy_listeners":[{"name":"public","address":"0.0.0.0:443","mode":"tls","tcp_mss":1360},{"name":"public-http","address":"0.0.0.0:80","mode":"http"}]}|^  listeners:$|^  address_(http|tls):'
+  'proxy_listeners_tcp_mss|{"synapse_config_mode":"proxy","synapse_config_proxy_listeners":[{"name":"public","address":"0.0.0.0:443","mode":"tls","tcp_mss":1360},{"name":"public-http","address":"0.0.0.0:80","mode":"http"}]}|^      tcp_mss: 1360$'
+  'proxy_no_listeners|{"synapse_config_mode":"proxy"}|^  address_http: "?0\.0\.0\.0:80"?$|^  listeners:'
+  'proxy_empty_listeners|{"synapse_config_mode":"proxy","synapse_config_proxy_listeners":[]}|^  address_tls: "?0\.0\.0\.0:443"?$|^  listeners:'
   'agent_file_logging|{"synapse_config_mode":"agent","synapse_config_logging_file_enabled":true,"synapse_config_logging_directory":"/var/log/synapse","synapse_config_logging_max_size":1048576,"synapse_config_logging_file_count":5}|^  file_logging_enabled: true$'
   'agent_no_file_logging_keys|{"synapse_config_mode":"agent"}||^  (file_logging_enabled|log_directory|max_log_size|log_file_count):'
 )
@@ -186,6 +190,76 @@ for val in '"web"' '{"a":"b"}'; do
     echo "ok   selector list refused $val"
   fi
 done
+
+# proxy.listeners: an empty list renders exactly what an unset variable does,
+# and a bad list is refused by the role before anything is installed.
+# The template as it was before listeners existed, to compare the defaults with.
+if git -C "$ROOT" show origin/main:roles/synapse/templates/config.yaml.j2 > "$OUT/base.j2" 2>/dev/null; then
+  sed 's|{{ role_dir }}/templates/config.yaml.j2|{{ src }}|' "$OUT/render.yml" > "$OUT/render_base.yml"
+  for mode in proxy agent; do
+    for name in unset empty null; do
+      vars="{\"synapse_config_mode\":\"$mode\"}"
+      [ "$name" = empty ] && vars="{\"synapse_config_mode\":\"$mode\",\"synapse_config_proxy_listeners\":[]}"
+      [ "$name" = null ] && vars="{\"synapse_config_mode\":\"$mode\",\"synapse_config_proxy_listeners\":null}"
+      ok=1
+      ANSIBLE_LOCALHOST_WARNING=False ANSIBLE_INVENTORY_UNPARSED_WARNING=False \
+        ansible-playbook -i localhost, "$OUT/render.yml" -e "role_dir=$ROOT/roles/synapse" \
+        -e "group_vars_file=$ROOT/group_vars/all_example.yml" -e "out=$OUT/new_${mode}_$name.yaml" \
+        -e '{"ansible_facts":{"default_ipv4":{"interface":"eth0"}}}' -e "$vars" > "$OUT/new_${mode}_$name.log" 2>&1 || ok=0
+      ANSIBLE_LOCALHOST_WARNING=False ANSIBLE_INVENTORY_UNPARSED_WARNING=False \
+        ansible-playbook -i localhost, "$OUT/render_base.yml" -e "role_dir=$ROOT/roles/synapse" -e "src=$OUT/base.j2" \
+        -e "group_vars_file=$ROOT/group_vars/all_example.yml" -e "out=$OUT/base_${mode}_$name.yaml" \
+        -e '{"ansible_facts":{"default_ipv4":{"interface":"eth0"}}}' -e "$vars" > "$OUT/base_${mode}_$name.log" 2>&1 || ok=0
+      if [ "$ok" -eq 0 ] || [ ! -s "$OUT/base_${mode}_$name.yaml" ] \
+          || ! cmp -s "$OUT/base_${mode}_$name.yaml" "$OUT/new_${mode}_$name.yaml"; then
+        echo "FAIL listeners_default_identical $mode $name: differs from origin/main, or a render failed"
+        diff "$OUT/base_${mode}_$name.yaml" "$OUT/new_${mode}_$name.yaml" | head -10; rc=1
+      else
+        echo "ok   listeners_default_identical $mode $name"
+      fi
+    done
+  done
+else
+  echo "SKIP listeners_default_identical: no origin/main to compare with"
+fi
+LA='{"name":"a","address":"0.0.0.0:443","mode":"tls"}'
+for bad in \
+  "[$LA,{\"name\":\"a\",\"address\":\"0.0.0.0:80\",\"mode\":\"http\"}]" \
+  "[$LA,{\"name\":\"b\",\"address\":\"0.0.0.0:443\",\"mode\":\"http\"}]" \
+  '[{"address":"0.0.0.0:80","mode":"http"}]' \
+  '[{"name":"a","mode":"http"}]' \
+  '[{"name":"a","address":"0.0.0.0:80"}]' \
+  '[{"name":"a","address":"0.0.0.0:80","mode":"https"}]' \
+  '[{"name":"a","address":"0.0.0.0:80","mode":"http","tcp_mss":87}]' \
+  '[{"name":"a","address":"0.0.0.0:80","mode":"http","tcp_mss":32768}]' \
+  '[{"name":"a","address":"0.0.0.0:80","mode":"http","port":80}]' \
+  '[{"name":"a b","address":"0.0.0.0:80","mode":"http"}]' \
+  '[{"name":"a\n","address":"0.0.0.0:80","mode":"http"}]' \
+  '[{"name":"a","address":"0.0.0.0:80\n","mode":"http"}]' \
+  '[{"name":"a","address":"0.0.0.0: 80","mode":"http"}]' \
+  '[{"name":5,"address":"0.0.0.0:80","mode":"http"}]' \
+  '[{"name":["a"],"address":"0.0.0.0:80","mode":"http"}]' \
+  '"a"' '{"name":"a"}' '["a"]'; do
+  if out="$(run_select "{\"synapse_config_proxy_listeners\":$bad}")"; then
+    echo "FAIL listeners $bad: not refused"; rc=1
+  elif ! grep -q synapse_config_proxy_listeners <<< "$out"; then
+    echo "FAIL listeners $bad: refused without naming the variable"; echo "$out"; rc=1
+  else
+    echo "ok   listeners refused $bad"
+  fi
+done
+for ok_val in 'null' '[]'; do
+  if out="$(run_select "{\"synapse_config_proxy_listeners\":$ok_val}")"; then
+    echo "ok   listeners $ok_val accepted as empty"
+  else
+    echo "FAIL listeners $ok_val: refused"; echo "$out"; rc=1
+  fi
+done
+if out="$(run_select "{\"synapse_config_proxy_listeners\":[$LA,{\"name\":\"b\",\"address\":\"0.0.0.0:80\",\"mode\":\"http\",\"tcp_mss\":1360}]}")"; then
+  echo "ok   listeners accepted"
+else
+  echo "FAIL listeners accepted: refused"; echo "$out"; rc=1
+fi
 
 if [ "$skipped" -gt 0 ]; then
   echo "NOTE: $skipped variant(s) were not checked with --check-config (no usable synapse binary)"

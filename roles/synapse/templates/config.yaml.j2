@@ -258,8 +258,21 @@ snippet:
 {% if synapse_mode != 'agent' %}
 # Proxy Configuration (proxy mode only)
 proxy:
+{% if synapse_config_proxy_listeners | default([], true) %}
+  # Named listeners; the older address_http/address_tls pair is not set with them.
+  listeners:
+{% for l in synapse_config_proxy_listeners %}
+    - name: {{ l.name | to_json }}
+      address: {{ l.address | to_json }}
+      mode: {{ l.mode | to_json }}
+{% if l.tcp_mss is defined %}
+      tcp_mss: {{ l.tcp_mss | int }}
+{% endif %}
+{% endfor %}
+{% else %}
   address_http: {{ synapse_config_proxy_address_http | default('0.0.0.0:80') | quote }}
   address_tls: {{ synapse_config_proxy_address_tls | default('0.0.0.0:443') | quote }}
+{% endif %}
   certificates: {{ synapse_config_proxy_certificates | default('/etc/synapse/certs') | quote }}
   tls_grade: {{ synapse_config_proxy_tls_grade | default('medium') | quote }}
   default_certificate: {{ synapse_config_proxy_default_certificate | default('default') | quote }}
