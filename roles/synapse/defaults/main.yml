@@ -104,6 +104,15 @@ redis_enabled: true   # Set to false to disable Redis installation  # noqa: var-
 #     files: [/etc/synapse/axon/00_common.lua, /etc/synapse/axon/10_scan.lua]
 #     allow_block: false
 
+# Proxy listeners (written to proxy.listeners; proxy mode only). Unset, the
+# proxy binds synapse_config_proxy_address_http / _address_tls (0.0.0.0:80 and
+# 0.0.0.0:443). When set, only the listeners are written. mode is http or tls
+# and is never inferred from the port. tcp_mss (88 to 32767) is optional.
+# synapse_config_proxy_listeners:
+#   - {name: public, address: "0.0.0.0:443", mode: tls}
+#   - {name: public-http, address: "0.0.0.0:80", mode: http}
+#   - {name: internal, address: "10.0.0.5:8443", mode: tls, tcp_mss: 1360}
+
 # Redis configuration (written to proxy.redis; proxy mode only)
 # synapse_config_redis_url: "redis://127.0.0.1/0"  # default "" when redis_enabled is false
 # synapse_config_redis_prefix: "g0s:synapse"

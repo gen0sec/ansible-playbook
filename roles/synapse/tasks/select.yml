@@ -72,6 +72,42 @@
     - {name: synapse_config_exclude_tags, value: "{{ synapse_config_exclude_tags | default([]) }}"}
   loop_control: {label: "{{ item.name }}"}
 
+- name: Check the proxy listeners are a list
+  ansible.builtin.assert:
+    that:
+      - synapse_config_proxy_listeners | default([]) is sequence
+      - synapse_config_proxy_listeners | default([]) is not string
+      - synapse_config_proxy_listeners | default([]) is not mapping
+    fail_msg: synapse_config_proxy_listeners must be a list of listeners.
+    quiet: true
+
+- name: Check each proxy listener
+  vars:
+    synapse_listener_keys: [name, address, mode, tcp_mss]
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.keys() | list | difference(synapse_listener_keys) | length == 0
+      - item.name is defined and item.name is string and item.name is match('^\\S+\\Z')
+      - item.address is defined and item.address is string and item.address is match('^\\S+\\Z')
+      - item.mode is defined and item.mode in ['http', 'tls']
+      - item.tcp_mss is not defined or (item.tcp_mss is integer and item.tcp_mss >= 88 and item.tcp_mss <= 32767)
+    fail_msg: >-
+      synapse_config_proxy_listeners: each listener needs a name and an
+      address (no spaces) and a mode (http or tls). An optional tcp_mss is
+      88 to 32767. No other key is accepted.
+    quiet: true
+  loop: "{{ synapse_config_proxy_listeners | default([]) }}"
+  loop_control: {label: "{{ item.name | default(item) if item is mapping else item }}"}
+
+- name: Check the proxy listener names and addresses are unique
+  ansible.builtin.assert:
+    that:
+      - (synapse_config_proxy_listeners | default([]) | map(attribute='name') | list | unique | list | length) == (synapse_config_proxy_listeners | default([]) | length)
+      - (synapse_config_proxy_listeners | default([]) | map(attribute='address') | list | unique | list | length) == (synapse_config_proxy_listeners | default([]) | length)
+    fail_msg: synapse_config_proxy_listeners must not repeat a name or an address.
+    quiet: true
+
 - name: Choose the package
   ansible.builtin.set_fact:
     synapse_mode: "{{ synapse_config_mode | default('agent') }}"
