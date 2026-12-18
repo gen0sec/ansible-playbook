@@ -258,7 +258,7 @@ snippet:
 {% if synapse_mode != 'agent' %}
 # Proxy Configuration (proxy mode only)
 proxy:
-{% if synapse_config_proxy_listeners | default([]) %}
+{% if synapse_config_proxy_listeners | default([], true) %}
   # Named listeners; the older address_http/address_tls pair is not set with them.
   listeners:
 {% for l in synapse_config_proxy_listeners %}
