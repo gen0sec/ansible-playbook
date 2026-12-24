@@ -66,7 +66,7 @@ VARIANTS=(
   'proxy_redis_ssl|{"synapse_config_mode":"proxy","redis_enabled":true,"synapse_config_redis_ssl":true,"synapse_config_redis_ssl_ca_cert_path":"/etc/ssl/ca.pem","synapse_config_redis_ssl_client_cert_path":"/etc/ssl/c.pem","synapse_config_redis_ssl_client_key_path":"/etc/ssl/c.key","synapse_config_redis_ssl_insecure":false}'
   'agent_fingerprint_log_file|{"synapse_config_mode":"agent","synapse_config_logging_fingerprint_log_file":"/var/log/synapse/fp.log"}'
   'proxy_api_key|{"synapse_config_mode":"proxy","synapse_config_platform_api_key":"test-key"}'
-  'proxy_acme|{"synapse_config_mode":"proxy","synapse_config_acme_enabled":true,"synapse_config_acme_email":"admin@example.com"}'
+  'proxy_no_acme|{"synapse_config_mode":"proxy"}|^proxy:|(^|[[:space:]])acme:'
   'agent_interfaces|{"synapse_config_mode":"agent","synapse_config_network_interfaces":{"wan":{"match":{"name":"eth1"},"features":["firewall","ids","smart_firewall","fingerprint"],"require_native":true},"lan":{"match":{"pattern":"enp3s*"},"features":["firewall"]}},"synapse_config_ids_enabled":true,"synapse_config_firewall_amygdala_enabled":true}|^  interfaces:$|^  iface:'
   'agent_sensor|{"synapse_config_mode":"agent","synapse_config_network_interfaces":{"p0":{"match":{"name":"eth1"},"features":["firewall","ids"]}},"synapse_config_capture_enabled":true,"synapse_config_capture_mode":"xdp","synapse_config_firewall_enabled":true,"synapse_config_firewall_mode":"xdp","synapse_config_firewall_amygdala_enabled":true,"synapse_config_ids_enabled":true,"synapse_config_ids_capture_mode":"xdp","synapse_config_ids_rule_paths":["/etc/synapse/rules/*.rules"],"synapse_config_ids_enforce_block":true,"synapse_config_ids_snaplen":2048,"synapse_config_ids_address_vars":{"HOME_NET":"[10.0.0.0/8]","EXTERNAL_NET":"!$HOME_NET"},"synapse_config_ml_fingerprint_classifier_enabled":true,"synapse_config_ml_traffic_classifier_enabled":true}|^  enforce_block: true$'
   'agent_ids_off|{"synapse_config_mode":"agent","synapse_config_ids_enabled":false}|^  enabled: false$|^firewall:'
@@ -191,10 +191,30 @@ for val in '"web"' '{"a":"b"}'; do
   fi
 done
 
+# Synapse 0.9.0 removed the embedded ACME client. A play that still turns it on
+# is refused by the role, with a message that points to certbot.
+if out="$(run_select '{"synapse_config_acme_enabled":true}')"; then
+  echo "FAIL acme_enabled: not refused"; rc=1
+elif ! grep -q 'synapse_config_acme_enabled' <<< "$out" || ! grep -q '0\.9\.0' <<< "$out" \
+    || ! grep -q 'certbot' <<< "$out" || ! grep -q 'proxy\.certificates' <<< "$out"; then
+  echo "FAIL acme_enabled: refused without the explanation"; echo "$out"; rc=1
+else
+  echo "ok   acme_enabled refused"
+fi
+if out="$(run_select '{"synapse_config_acme_enabled":false}')"; then
+  echo "ok   acme_disabled accepted"
+else
+  echo "FAIL acme_disabled: refused"; echo "$out"; rc=1
+fi
+
 # proxy.listeners: an empty list renders exactly what an unset variable does,
 # and a bad list is refused by the role before anything is installed.
 # The template as it was before listeners existed, to compare the defaults with.
 if git -C "$ROOT" show origin/main:roles/synapse/templates/config.yaml.j2 > "$OUT/base.j2" 2>/dev/null; then
+  # Drop what the ACME removal changed, so only the listeners change is compared.
+  # A no-op once origin/main has the removal.
+  sed -i -e '/^  # ACME Configuration/,/synapse_config_acme_redis_url/d' \
+    -e 's/(ACME certificate cache)/(shared state)/; s/for ACME cache storage/for shared state/; s/Redis ACME cache entries/Redis entries/' "$OUT/base.j2"
   sed 's|{{ role_dir }}/templates/config.yaml.j2|{{ src }}|' "$OUT/render.yml" > "$OUT/render_base.yml"
   for mode in proxy agent; do
     for name in unset empty null; do

@@ -57,11 +57,6 @@ fail2ban_backend: systemd  # Use 'auto' for automatic detection
 # Logging
 # synapse_config_logging_level: "info"  # error, warn, info, debug, trace
 
-# ACME configuration
-# synapse_config_acme_enabled: true
-# synapse_config_acme_email: "admin@example.com"
-# synapse_config_acme_storage_path: "/var/lib/synapse/acme"
-# synapse_config_acme_development: false
 
 # For a complete list of available config options, see:
 # - roles/synapse/defaults/main.yml

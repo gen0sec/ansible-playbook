@@ -108,6 +108,16 @@
     fail_msg: synapse_config_proxy_listeners must not repeat a name or an address.
     quiet: true
 
+- name: Refuse the removed ACME client
+  ansible.builtin.assert:
+    that: not (synapse_config_acme_enabled | default(false) | bool)
+    fail_msg: >-
+      synapse_config_acme_enabled is set, but Synapse 0.9.0 removed its
+      embedded ACME client and the role no longer renders proxy.acme. Get
+      certificates with certbot (or another external client) and point
+      proxy.certificates at them. Remove every synapse_config_acme_* variable.
+    quiet: true
+
 - name: Choose the package
   ansible.builtin.set_fact:
     synapse_mode: "{{ synapse_config_mode | default('agent') }}"

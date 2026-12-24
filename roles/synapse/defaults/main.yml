@@ -172,11 +172,6 @@ redis_enabled: true   # Set to false to disable Redis installation  # noqa: var-
 # synapse_config_logging_fingerprint_log_enabled: true
 # synapse_config_logging_fingerprint_log_file: "/var/log/synapse/fingerprints.log"
 
-# ACME configuration
-# synapse_config_acme_enabled: true
-# synapse_config_acme_email: null
-# synapse_config_acme_storage_path: "/var/lib/synapse/acme"
-# synapse_config_acme_development: false
 
 # For a complete list of available config options, see the config.yaml template
 # or the original config.yaml file in config/config.yaml
