@@ -1,6 +1,6 @@
 # Synapse upstreams configuration — v2 schema.
 #
-# v2 makes host modes (terminate-static / terminate-acme / passthrough)
+# v2 makes host modes (terminate-static / passthrough)
 # explicit and exclusive, with layered headers/timeouts (global → host →
 # route) and a single-upstream sugar for the common case.
 #
@@ -80,14 +80,18 @@ headers:
 #       set_expr:
 #         Location: 'regex_replace(http.response.headers["location"][0], "^http://", "https://")'
 
-# Synapse-served internal endpoints (captcha verify, ACME challenge,
-# health). Apply across all terminated hosts. Uncomment and adjust if
-# you run the captcha or ACME services on a non-default port.
+# Synapse-served internal endpoints (captcha verify, health). Apply across
+# all terminated hosts. Uncomment and adjust if you run the captcha service
+# on a non-default port.
+#
+# Synapse has no ACME client (removed in 0.9.0). Get certificates with
+# certbot or another external client and point proxy.certificates at them.
+# The WAF still lets /.well-known/acme-challenge/<token> through; route it
+# to the host that answers the challenge, as an `internal:` entry or as a
+# path on the host that needs the certificate.
 #
 # internal:
 #   - path: /cgi-bin/captcha/verify
-#     upstream: 127.0.0.1:9180
-#   - path: /.well-known/acme-challenge/*
 #     upstream: 127.0.0.1:9180
 #   - path: /health
 #     upstream: 127.0.0.1:9180
@@ -110,14 +114,12 @@ headers:
 #         type: none
 
 hosts:
-  # ── Example: terminate TLS with ACME (dns-01, wildcard) ──
+  # ── Example: terminate TLS ──
+  # The certificate comes from proxy.certificates (see config.yaml); issue
+  # it with certbot or another external client.
   example.com:
     tls:
-      terminate:
-        acme:
-          challenge_type: dns-01
-          email: admin@example.com
-          wildcard: true
+      terminate: {}
     paths:
       "/":
         # Single upstream (sugar). Equivalent to:
@@ -207,9 +209,7 @@ hosts:
   # ── Example: weighted load balancing + custom timeouts ──
   # slow-api.example.com:
   #   tls:
-  #     terminate:
-  #       acme:
-  #         challenge_type: http-01
+  #     terminate: {}
   #   paths:
   #     "/":
   #       upstreams:
@@ -228,9 +228,7 @@ hosts:
   # ── Example: HTTP health-checked upstream pool ──
   # api.example.com:
   #   tls:
-  #     terminate:
-  #       acme:
-  #         challenge_type: http-01
+  #     terminate: {}
   #   paths:
   #     "/v1":
   #       upstreams:
